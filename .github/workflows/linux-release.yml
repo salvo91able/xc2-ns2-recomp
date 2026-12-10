@@ -1,6 +1,7 @@
 name: linux release
 
-# Builds the Linux package and tries it on Arch Linux. A tag linux-v* also uploads it to the release of that name.
+# Builds the Linux package and tries it on Arch Linux. Publishing a release whose tag is linux-v* also attaches the
+# package to it.
 on:
   push:
     branches: [main]
@@ -9,7 +10,8 @@ on:
       - launcher/native/**
       - tools/linux/**
       - tools/setup/**
-    tags: ['linux-v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -71,7 +73,7 @@ jobs:
           sh -c 'sh /repo/tools/linux/test_package.sh /repo/dist/*.tar.gz'
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/linux-v')
+    if: github.event_name == 'release' && startsWith(github.ref_name, 'linux-v')
     needs: [package, arch-test]
     runs-on: ubuntu-latest
     permissions:
@@ -81,10 +83,8 @@ jobs:
         with:
           name: linux-package
           path: dist
-      - name: Upload to the release
+      - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --notes ""
           gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256 --repo "$GITHUB_REPOSITORY" --clobber
