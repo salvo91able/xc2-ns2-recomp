@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import importlib.util
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -101,7 +102,7 @@ def build(args, lift_dir, build_dir):
     stage('configure')
     command = ['cmake', '-S', str(REPO / 'xc2' / 'linux'), '-B', str(build_dir), '-G', 'Ninja',
                '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=clang', '-DCMAKE_CXX_COMPILER=clang++',
-               f'-DXC2_LIFT_DIR={lift_dir}', f'-DXC2_CPU={args.cpu}'] + args.cmake
+               f'-DXC2_LIFT_DIR={lift_dir}', f'-DXC2_CPU={args.cpu}'] + shlex.split(os.environ.get('XC2_CMAKE_ARGS', '')) + args.cmake
     if subprocess.run(command).returncode:
         die('cmake could not configure the project')
     stage('compile and link')
@@ -123,8 +124,8 @@ def main():
     ap.add_argument('--out', type=Path, default=default_out(), help='work and output folder (default: %(default)s)')
     ap.add_argument('--jobs', type=int, default=0, help='parallel jobs (default: from the free memory and the cores)')
     ap.add_argument('--cpu', choices=('auto', 'fma', 'compat'), default='auto')
-    ap.add_argument('--sites', type=Path, default=REPO / 'xc2' / 'sites', help='hook site lists (default: xc2/sites)')
-    ap.add_argument('--no-sites', dest='sites', action='store_const', const=None, help=argparse.SUPPRESS)
+    ap.add_argument('--sites', type=Path, default=Path(os.environ.get('XC2_SITES') or REPO / 'xc2' / 'sites'),
+                    help='hook site lists (default: xc2/sites, or $XC2_SITES)')
     ap.add_argument('--skip-build', action='store_true', help='lift only')
     ap.add_argument('cmake', nargs='*', help='extra arguments for cmake, after --')
     args = ap.parse_args()

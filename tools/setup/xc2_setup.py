@@ -34,6 +34,9 @@ from pathlib import Path
 
 MODULES = ["main", "sdk", "subsdk0", "subsdk1", "subsdk2", "subsdk3", "rtld"]
 STATE_FILE = "status.json"
+# The names the build writes: tools/linux/setup.py reuses the shader and prefill steps below on Linux.
+EXE_NAME = "xc2_boot.exe" if os.name == "nt" else "xc2_boot"
+HARNESS_NAME = "spirv_harness.exe" if os.name == "nt" else "spirv_harness"
 LOG_FILE = "setup.log"
 
 
@@ -43,7 +46,7 @@ def now():
 
 def _redact_home(text):
     home = os.path.expanduser("~")
-    return text.replace(home, "%USERPROFILE%") if home and home in text else text
+    return text.replace(home, "%USERPROFILE%" if os.name == "nt" else "~") if home and home in text else text
 
 
 class Runner:
@@ -1351,7 +1354,7 @@ def check_package_manifest(repo, install, cpu_var=None, seed_legacy=False, packa
         }
     repo = payload
     _, zig, rtlib = tools
-    exe = install / "xc2_boot.exe"
+    exe = install / EXE_NAME
     if not exe.is_file():
         return {
             "mode": "package",
@@ -1813,7 +1816,7 @@ def _cc1_base_flags(zig, cpu_var):
 
 def step_link_package(r, repo, install, zig, rtlib, jobs):
     started = r.step("link")
-    exe = install / "xc2_boot.exe"
+    exe = install / EXE_NAME
     stamp = install / "build" / "link-stamp.json"
     sig = runtime_signature(rtlib)
     manifest = load_install_manifest(install)
@@ -1993,6 +1996,19 @@ def _is_reparse_point(p):
 
 
 def junction(link, target, r):
+    if os.name != "nt":                             # a symlink does what the junction does (tools/linux/setup.py)
+        if link.is_symlink():
+            if os.path.realpath(link) == os.path.realpath(target):
+                return 0
+            if not r.dry:
+                link.unlink()
+        elif link.exists():
+            return 0                                # a real folder (a dump placed there by hand): leave it alone
+        r.log("  linking %s -> %s" % (link, target))
+        if not r.dry:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(os.path.realpath(target), target_is_directory=Path(target).is_dir())
+        return 0
     # A moved install leaves these junctions pointing at the old absolute path (mklink /J stores an absolute target).
     # `link.exists()» is then False - the target is gone - and `is_symlink()» is False, because a junction is not a
     # symlink, so the old code went on to mklink and that failed: the reparse point was still there. Setup then said
@@ -2324,7 +2340,7 @@ def step_shaders_package(r, repo, install, py, jobs):
     """
     started = r.step("shaders")
     spirv = install / "shader_cache" / "spirv"
-    harness = repo / "tools" / "spirv_harness" / "spirv_harness.exe"
+    harness = repo / "tools" / "spirv_harness" / HARNESS_NAME
     # Two halves, two markers: results.tsv says the archive was walked, "prefilled" says the headless run named what no
     # file contains. They are separate on purpose - a setup that dies between them used to look finished (12,132 in the
     # cache, 5 missing, black title) and every later setup skipped the step entirely.
@@ -2446,7 +2462,7 @@ def step_shaders_package(r, repo, install, py, jobs):
     if not r.dry and sig is not None:
         prefill_stamp.parent.mkdir(parents=True, exist_ok=True)
         prefill_stamp.write_text(json.dumps(sig), encoding="utf-8")
-    exe = install / "xc2_boot.exe"
+    exe = install / EXE_NAME
     if exe.is_file() and programs.is_file():
         patched = install / "build" / "exefs-patched"
         exefs_dir = patched if (patched / "m3_state.json").is_file() and (patched / "main").is_file() else install / "exefs"
@@ -2602,7 +2618,7 @@ def prefill_package(r, repo, install, py, harness, spirv, seconds=120, jobs=0):
     can never be complete on its own (measured: 12,154 from the archive, 5 more that exist nowhere). The runtime
     already knows which blocks it is missing, so one short headless run collects exactly those.
     """
-    exe = install / "xc2_boot.exe"
+    exe = install / EXE_NAME
     if not exe.is_file():
         r.log("  prefill: no xc2_boot.exe yet, skipping")
         return ""

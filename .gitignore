@@ -53,3 +53,6 @@ shader_order.txt
 *.orig
 __pycache__/
 *.pyc
+
+# ---- Linux: the shader translator tools/linux/setup.py publishes ----
+/tools/spirv_harness/
