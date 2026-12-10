@@ -64,13 +64,9 @@ def run(command, **kwargs):
     return subprocess.run([str(c) for c in command], check=True, **kwargs)
 
 
-class Log:
-    log = staticmethod(lambda line: print(line, flush=True))
-
-
 def translator():
     """Publish the shader translator self-contained into tools/spirv_harness, marked as prebuilt."""
-    if not setup.stage_ryujinx(Log(), argparse.Namespace(ryubing=None)):
+    if not setup.stage_ryujinx(fetch_nxrecomp.Log(), argparse.Namespace(ryubing=None)):
         sys.exit('error: the Ryujinx sources could not be fetched')
     shutil.rmtree(setup.HARNESS_DIR, ignore_errors=True)
     run(['dotnet', 'publish', setup.SHADERS / 'harness' / 'SpirvHarness.csproj', '-c', 'Release', '-r', 'linux-x64',
@@ -141,7 +137,7 @@ def package(version, out):
         sys.exit('error: build the launcher first (cargo build --release)')
     if not setup.prebuilt_harness():
         sys.exit('error: build the shader translator first (--translator)')
-    if not fetch_nxrecomp.fetch(log=Log()):
+    if not fetch_nxrecomp.fetch():
         sys.exit('error: nxrecomp could not be fetched')
     build_game.fetch_astcenc()
 
