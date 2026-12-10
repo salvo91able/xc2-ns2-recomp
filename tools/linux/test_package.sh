@@ -48,8 +48,9 @@ if wrong:
     sys.exit('these steps did not finish: ' + ', '.join(wrong))
 EOF
 then
-    echo "== the first errors of setup.log"
-    grep -n -A3 -E 'error:|Error |FAILED:|undefined reference|ld: ' "$work/install/setup/setup.log" | cut -c1-280 | head -40
+    echo "== the errors of setup.log, each once"
+    grep -E 'error:|undefined reference|undefined symbol|^ *ld(\.lld)?: |CMake Error' "$work/install/setup/setup.log" \
+        | sed "s#$root/##g" | awk '!seen[$0]++' | cut -c1-260 | head -50
     exit 1
 fi
 test -x "$work/install/xc2_boot"
