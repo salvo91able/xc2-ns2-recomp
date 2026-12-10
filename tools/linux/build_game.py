@@ -110,7 +110,9 @@ def fetch_astcenc():
     partial = dest.with_name(dest.name + '.partial')
     shutil.rmtree(partial, ignore_errors=True)
     partial.parent.mkdir(parents=True, exist_ok=True)
-    if subprocess.run(['git', 'clone', '--quiet', '--depth', '1', '--branch', ASTCENC_TAG, ASTCENC_URL, str(partial)]).returncode:
+    clone = ['git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--branch', ASTCENC_TAG,
+             ASTCENC_URL, str(partial)]
+    if subprocess.run(clone).returncode:
         die(f'astc-encoder could not be cloned: clone {ASTCENC_URL} (tag {ASTCENC_TAG}) into {dest}')
     head = subprocess.run(['git', '-C', str(partial), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
     if head != ASTCENC_COMMIT:
