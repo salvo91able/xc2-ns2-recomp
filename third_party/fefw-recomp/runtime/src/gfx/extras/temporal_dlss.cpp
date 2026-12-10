@@ -20,10 +20,20 @@
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
 
+#ifndef _WIN32
+#define HRESULT SlHresult   // sl_core_types.h declares it as `long`, which is 64 bits here
+#endif
 #include "../../../third_party/nvidia_streamline/include/sl.h"
 #include "../../../third_party/nvidia_streamline/include/sl_consts.h"
 #include "../../../third_party/nvidia_streamline/include/sl_dlss.h"
+#ifdef _WIN32
 #include "../../../third_party/nvidia_streamline/include/sl_security.h"
+#else
+#undef HRESULT
+namespace sl::security {
+inline bool verifyEmbeddedSignature(const wchar_t*) { return false; }   // no Streamline DLLs on Linux
+}
+#endif
 
 #pragma comment(lib, "wintrust.lib")
 #pragma comment(lib, "crypt32.lib")

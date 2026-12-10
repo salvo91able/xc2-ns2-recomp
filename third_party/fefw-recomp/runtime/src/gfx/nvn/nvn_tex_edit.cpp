@@ -21,6 +21,9 @@
 #include "nvn_gpu.h"
 #include "nvn_gpu_internal.h"
 #include "nvn_texdata.h"
+#ifndef _WIN32
+#include <nxrt_seh.h>   // __try / __except on Linux; stays after the standard headers
+#endif
 
 namespace nxrt::nvn::be {
 namespace {

@@ -18,6 +18,9 @@
 #include "nxrt/log.h"
 #include "nxrt/write_watch.h"
 #include "tt_internal.h"
+#ifndef _WIN32
+#include <nxrt_seh.h>   // __try / __except on Linux; stays after the standard headers
+#endif
 
 namespace nxrt::tt {
 namespace detail {

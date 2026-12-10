@@ -28,10 +28,14 @@
 #include "services_internal.h"
 
 #include <windows.h>
+#ifdef _WIN32
 #include <wincodec.h>
 
 #pragma comment(lib, "windowscodecs")
 #pragma comment(lib, "ole32")
+#elif defined(NXRT_HAVE_SDL)
+#include <SDL3/SDL.h>
+#endif
 
 namespace nxrt::services {
 
@@ -54,11 +58,14 @@ std::filesystem::path exe_dir() {
     return std::filesystem::path(buf).parent_path();
 }
 
+#ifdef _WIN32
 template <typename T>
 void release(T*& p) {
     if (p) p->Release();
     p = nullptr;
 }
+
+#endif
 
 }  // namespace
 
@@ -68,6 +75,7 @@ std::filesystem::path album_dir() {
     return d.is_absolute() ? d : exe_dir() / d;
 }
 
+#ifdef _WIN32
 bool album_write_png(const std::filesystem::path& file, const uint8_t* rgba, uint32_t width, uint32_t height, std::string* err) {
     // 24-bit BGR rows (the album keeps no alpha; the game's alpha channel is whatever its render target held).
     const size_t stride = static_cast<size_t>(width) * 3;
@@ -119,6 +127,26 @@ bool album_write_png(const std::filesystem::path& file, const uint8_t* rgba, uin
     }
     return true;
 }
+
+#else
+bool album_write_png(const std::filesystem::path& file, const uint8_t* rgba, uint32_t width, uint32_t height, std::string* err) {
+#ifdef NXRT_HAVE_SDL
+    // 24-bit rows (the album keeps no alpha; the game's alpha channel is whatever its render target held).
+    std::vector<uint8_t> rgb(static_cast<size_t>(width) * height * 3);
+    for (size_t i = 0, n = static_cast<size_t>(width) * height; i < n; ++i) std::memcpy(&rgb[i * 3], &rgba[i * 4], 3);
+    SDL_Surface* s = SDL_CreateSurfaceFrom(static_cast<int>(width), static_cast<int>(height), SDL_PIXELFORMAT_RGB24, rgb.data(),
+                                           static_cast<int>(width * 3));
+    const bool ok = s && SDL_SavePNG(s, file.string().c_str());
+    if (!ok && err) *err = std::string("SDL_SavePNG failed: ") + SDL_GetError();
+    if (s) SDL_DestroySurface(s);
+    return ok;
+#else
+    (void)file, (void)rgba, (void)width, (void)height;
+    if (err) *err = "this build has no PNG writer";
+    return false;
+#endif
+}
+#endif
 
 namespace {
 

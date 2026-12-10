@@ -171,10 +171,14 @@ NXTEST(spirv_val_accepts_patched_output) {
         return;
     }
     const char* temp = std::getenv("TEMP");
-    const fs::path tmp = std::string(temp ? temp : ".") + "\\nxrt_hdr_tm.spv";
+    const fs::path tmp = std::string(temp ? temp : ".") + "/nxrt_hdr_tm.spv";
     CHECK(write_words(tmp, out));
     // cmd.exe strips the outermost pair of quotes when the line starts with one, so the whole line is wrapped in an extra pair.
+#ifdef _WIN32
     const std::string cmd = std::string("\"\"") + kSpirvVal + "\" --target-env vulkan1.3 \"" + tmp.string() + "\"\"";
+#else
+    const std::string cmd = std::string("\"") + kSpirvVal + "\" --target-env vulkan1.3 \"" + tmp.string() + "\"";
+#endif
     const int rc = std::system(cmd.c_str());
     printf("hdr_tonemap_patch: spirv-val exit code %d\n", rc);
     CHECK_EQ(rc, 0);

@@ -10,6 +10,12 @@
 
 NXTEST_GROUP(svc_xaudio2)
 
+#ifdef _WIN32
+static constexpr const char* kSinkName = "xaudio2";
+#else
+static constexpr const char* kSinkName = "sdl";   // make_xaudio2_sink() is the SDL3 sink there (src/services/audio_sdl.cpp)
+#endif
+
 using namespace nxrt;
 
 namespace {
@@ -35,7 +41,7 @@ void fill_sine(std::vector<int16_t>& out, uint32_t frames, uint32_t channels, do
 NXTEST(xaudio2_factory_returns_sink) {
     std::shared_ptr<audio::AudioSink> s = audio::make_xaudio2_sink();
     CHECK(s != nullptr);
-    if (s) CHECK_EQ(std::string(s->name()), std::string("xaudio2"));
+    if (s) CHECK_EQ(std::string(s->name()), std::string(kSinkName));
 }
 
 NXTEST(xaudio2_stereo_100ms_queues_and_accepts_all) {

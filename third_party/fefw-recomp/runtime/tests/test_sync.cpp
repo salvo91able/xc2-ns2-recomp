@@ -16,6 +16,12 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#define NXRT_STD_THREAD_HANDLE(t) static_cast<HANDLE>((t).native_handle())
+#else
+#define NXRT_STD_THREAD_HANDLE(t) nxrt_pthread_handle((t).native_handle())
+#endif
+
 NXTEST_GROUP(sync)
 
 namespace ns = nxrt::sync;
@@ -41,7 +47,7 @@ void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms
 // deadlock fails the run instead of hanging CTest.
 void join_watched(const char* test, Threads& ts) {
     std::vector<HANDLE> handles;
-    for (auto& t : ts) handles.push_back(static_cast<HANDLE>(t.native_handle()));
+    for (auto& t : ts) handles.push_back(NXRT_STD_THREAD_HANDLE(t));
     if (!handles.empty() &&
         WaitForMultipleObjects(static_cast<DWORD>(handles.size()), handles.data(), TRUE, kWatchdogMs) == WAIT_TIMEOUT) {
         std::printf("    WATCHDOG: %s did not finish within 20 s; aborting the test run\n", test);

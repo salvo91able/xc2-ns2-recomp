@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <setupapi.h>
 extern "C" {
 #include <hidsdi.h>
@@ -17,8 +18,10 @@ extern "C" {
 
 #pragma comment(lib, "hid")
 #pragma comment(lib, "setupapi")
+#endif
 
 namespace nxrt::services::amiibo {
+#ifdef _WIN32
 namespace {
 
 using namespace std::chrono_literals;
@@ -289,5 +292,11 @@ std::optional<Tag> scan(const std::wstring& path, std::stop_token stop) {
     if (!controller.ready() || !controller.enable(stop)) return {};
     return controller.read_tag(stop);
 }
+#else
+// Reading a physical amiibo through a Pro Controller's NFC is not ported to Linux hidraw: no controller is reported,
+// and the file-based amiibo path of the nfp service is unaffected.
+std::wstring find_controller() { return {}; }
+std::optional<Tag> scan(const std::wstring&, std::stop_token) { return {}; }
+#endif
 
 } // namespace nxrt::services::amiibo

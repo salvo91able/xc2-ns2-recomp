@@ -20,6 +20,9 @@
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
 #include "nvn_gpu_internal.h"
+#ifndef _WIN32
+#include <nxrt_seh.h>   // __try / __except on Linux; stays after the standard headers
+#endif
 
 namespace nxrt::nvn::be::texprep {
 namespace {

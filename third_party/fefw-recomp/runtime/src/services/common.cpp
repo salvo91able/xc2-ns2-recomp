@@ -374,9 +374,16 @@ std::string romfs_dir() { return config_get_str("fs", "romfs", "game/romfs"); }
 std::string save_dir() {
     std::string d = config_get_str("fs", "save_dir", "");
     if (!d.empty()) return d;
-    const char* appdata = std::getenv("APPDATA");
     const char* folder = game::info().save_folder;
+#ifdef _WIN32
+    const char* appdata = std::getenv("APPDATA");
     return std::string(appdata && *appdata ? appdata : ".") + "\\" + (folder && *folder ? folder : "nxrt") + "\\save";
+#else
+    const char* xdg = std::getenv("XDG_DATA_HOME");
+    const char* home = std::getenv("HOME");
+    const std::string base = xdg && *xdg ? std::string(xdg) : home && *home ? std::string(home) + "/.local/share" : std::string(".");
+    return base + "/" + (folder && *folder ? folder : "nxrt") + "/save";
+#endif
 }
 
 // [fs] tag_textures: the last file name a **guest thread** read (HANDOVER 87). The NVN layer copies it into the textures that thread

@@ -35,4 +35,7 @@ function(a2b_add_cpp_library name)
                                ASTCENC_X86_GATHERS=0)
     # third-party and generated code: built as it is, without the warnings of the code around it
     set_source_files_properties(${astc_sources} "${tex}/src/bc7e_cpp.cpp" PROPERTIES COMPILE_OPTIONS "-w")
+    if(NOT MSVC AND NOT WIN32)
+        set_source_files_properties("${tex}/src/bc7e_cpp_dispatch.cpp" PROPERTIES COMPILE_OPTIONS "-mxsave")   # _xgetbv
+    endif()
 endfunction()

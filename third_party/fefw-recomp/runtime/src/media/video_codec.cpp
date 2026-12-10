@@ -27,6 +27,7 @@
 // guest os::EventType at +0 (40 bytes) that the guest's own MultiWait waits on; a fence handle is {kSyncMarker | decoder id, sequence}.
 // Fences of a decoder complete in sequence order, so "done" is sequence <= the decoder's last completed sequence; any handle that is not
 // one of ours counts as reached (nxrt has no GPU syncpoints: NVN runs on the host).
+#include <condition_variable>
 #include "nxrt/diag.h"
 #include <windows.h>
 #include <fstream>

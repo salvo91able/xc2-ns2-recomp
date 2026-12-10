@@ -111,6 +111,14 @@ std::string make_map(const std::vector<Sym>& publics, const std::vector<Sym>& st
 
 }  // namespace
 
+#ifdef _WIN32
+static constexpr const char* kSystemLib = "kernel32.dll";   // a loaded module that has no map
+static constexpr const char* kSystemFn = "Sleep";
+#else
+static constexpr const char* kSystemLib = "libc.so.6";
+static constexpr const char* kSystemFn = "gnu_get_libc_version";   // one the exe does not import itself
+#endif
+
 NXTEST(fabricated_map_counts_and_exact_lookups) {
     const uint64_t f0 = fn_addr(&symtest_f0), f1 = fn_addr(&symtest_f1), f2 = fn_addr(&symtest_f2);
     const uint64_t f3 = fn_addr(&symtest_f3), f4 = fn_addr(&symtest_f4);
@@ -174,13 +182,13 @@ NXTEST(real_map_resolves_marker) {
 }
 
 NXTEST(kernel32_address_reports_module_without_symbol) {
-    HMODULE k = GetModuleHandleA("kernel32.dll");
+    HMODULE k = GetModuleHandleA(kSystemLib);
     REQUIRE(k != nullptr);
-    FARPROC p = GetProcAddress(k, "Sleep");
+    FARPROC p = GetProcAddress(k, kSystemFn);
     REQUIRE(p != nullptr);
     auto s = nxrt::symbols_lookup(fn_addr(p));
     const std::string m = lower(s.module);
-    CHECK(m == "kernel32.dll" || m == "kernelbase.dll");
+    CHECK(m == "kernel32.dll" || m == "kernelbase.dll" || m == "libc.so.6");
     CHECK(s.symbol.empty());
     CHECK(!s.from_map);
 }
@@ -280,9 +288,9 @@ NXTEST(guest_names_rename_the_maps_lifted_entries) {
 // a real module at a real address, with a map a test can fabricate.
 
 NXTEST(image_map_names_frames_in_another_module) {
-    HMODULE k = GetModuleHandleA("kernel32.dll");
+    HMODULE k = GetModuleHandleA(kSystemLib);
     REQUIRE(k != nullptr);
-    FARPROC p = GetProcAddress(k, "Sleep");
+    FARPROC p = GetProcAddress(k, kSystemFn);
     REQUIRE(p != nullptr);
     const uint64_t base = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(k));
     const uint64_t addr = fn_addr(p);
@@ -296,7 +304,7 @@ NXTEST(image_map_names_frames_in_another_module) {
     CHECK(s.from_map);
     CHECK_EQ(s.sym_offset, 0u);
     CHECK_EQ(s.offset, addr - base);
-    CHECK(lower(s.module) == "kernel32.dll");
+    CHECK(lower(s.module) == kSystemLib);
     auto in = nxrt::symbols_lookup(addr + 4);
     CHECK_EQ(in.symbol, std::string("sleep_marker"));
     CHECK_EQ(in.sym_offset, 4u);
@@ -313,9 +321,9 @@ NXTEST(image_map_names_frames_in_another_module) {
 NXTEST(image_map_leaves_the_exe_table_alone) {
     const uint64_t a = fn_addr(&nxrt_symtest_marker);
     nxrt::symbols_load_map_text(make_map({{"nxrt_symtest_marker", a}}));
-    HMODULE k = GetModuleHandleA("kernel32.dll");
+    HMODULE k = GetModuleHandleA(kSystemLib);
     REQUIRE(k != nullptr);
-    FARPROC p = GetProcAddress(k, "Sleep");
+    FARPROC p = GetProcAddress(k, kSystemFn);
     REQUIRE(p != nullptr);
     const uint64_t base = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(k));
     CHECK_EQ(nxrt::symbols_load_image_map_text(k, make_map_at({{"sleep_marker", fn_addr(p)}}, {}, base, base)), 1u);
@@ -325,7 +333,7 @@ NXTEST(image_map_leaves_the_exe_table_alone) {
     // The report names the maps, one entry per module: the start-up log line is built from it. The module name comes
     // from GetModuleFileNameA, which reports the on-disk casing (KERNEL32.DLL), so the comparison is case-folded.
     const std::string report = lower(nxrt::symbols_maps_report());
-    CHECK(report.find("kernel32.dll: 1 symbols from (map text)") != std::string::npos);
+    CHECK(report.find((std::string(kSystemLib) + ": 1 symbols from (map text)").c_str()) != std::string::npos);
     CHECK(report.find(lower(exe_name()) + ": 1 symbols from") != std::string::npos);
 
     nxrt::symbols_load_image_map_text(k, std::string());
@@ -333,7 +341,7 @@ NXTEST(image_map_leaves_the_exe_table_alone) {
 }
 
 NXTEST(image_map_of_another_build_is_refused) {
-    HMODULE k = GetModuleHandleA("kernel32.dll");
+    HMODULE k = GetModuleHandleA(kSystemLib);
     REQUIRE(k != nullptr);
     if (GetFileAttributesA(map_path().c_str()) == INVALID_FILE_ATTRIBUTES) {
         nxtest::skip("no map");
@@ -343,13 +351,13 @@ NXTEST(image_map_of_another_build_is_refused) {
     // that names the wrong image is worse than an offset (a five-day-old xc2_rt.map beside a fresh DLL, 2026-12-01).
     CHECK_EQ(nxrt::symbols_load_image_map(k, map_path().c_str()), 0u);
     CHECK_EQ(nxrt::symbols_image_count(), 0u);
-    FARPROC p = GetProcAddress(k, "Sleep");
+    FARPROC p = GetProcAddress(k, kSystemFn);
     REQUIRE(p != nullptr);
     CHECK(nxrt::symbols_lookup(fn_addr(p)).symbol.empty());
 }
 
 NXTEST(image_map_missing_file_leaves_module_unnamed) {
-    HMODULE k = GetModuleHandleA("kernel32.dll");
+    HMODULE k = GetModuleHandleA(kSystemLib);
     REQUIRE(k != nullptr);
     CHECK_EQ(nxrt::symbols_load_image_map(k, "Z:\\nxrt-no-such-dir\\nope.map"), 0u);
     CHECK_EQ(nxrt::symbols_image_count(), 0u);

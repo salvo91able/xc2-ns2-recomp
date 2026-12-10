@@ -32,7 +32,11 @@ int run_val(const std::vector<uint32_t>& w, const std::string& tag, std::string&
         f.write(reinterpret_cast<const char*>(w.data()), std::streamsize(w.size() * 4));
         if (!f) return -1;
     }
+#ifdef _WIN32
     const std::string cmd = "\"\"" + spirv_val() + "\" --target-env vulkan1.3 " + spv + " > " + txt + " 2>&1\"";
+#else
+    const std::string cmd = "\"" + spirv_val() + "\" --target-env vulkan1.3 " + spv + " > " + txt + " 2>&1";
+#endif
     const int rc = std::system(cmd.c_str());
     std::ifstream f(txt);
     log.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());

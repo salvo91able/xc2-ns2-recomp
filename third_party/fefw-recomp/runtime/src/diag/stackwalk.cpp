@@ -21,6 +21,7 @@ bool stack_readable(DWORD64 addr, size_t bytes) {
 
 }  // namespace
 
+#ifdef _WIN32
 size_t capture_stack(const CONTEXT* ctx, uint64_t* frames, size_t max) {
     if (!ctx || !frames || max == 0) return 0;
     CONTEXT c = *ctx;
@@ -47,5 +48,24 @@ size_t capture_stack(const CONTEXT* ctx, uint64_t* frames, size_t max) {
     }
     return n;
 }
+
+#else
+// The Linux build keeps frame pointers (-fno-omit-frame-pointer): follow the rbp chain, checking every step.
+size_t capture_stack(const CONTEXT* ctx, uint64_t* frames, size_t max) {
+    if (!ctx || !frames || max == 0 || !ctx->Rip) return 0;
+    size_t n = 0;
+    frames[n++] = ctx->Rip;
+    uint64_t fp = ctx->Rbp;
+    while (n < max && stack_readable(fp, 16)) {
+        const uint64_t* f = reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(fp));
+        const uint64_t next = f[0], ret = f[1];
+        if (ret < 0x10000) break;
+        frames[n++] = ret;
+        if (next <= fp) break;
+        fp = next;
+    }
+    return n;
+}
+#endif
 
 }  // namespace nxrt::detail

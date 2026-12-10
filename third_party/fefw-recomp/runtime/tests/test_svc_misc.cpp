@@ -171,8 +171,12 @@ NXTEST(misc_aoc_skips_non_hex_unicode_entries_without_throwing) {
     std::filesystem::create_directories(dir / "0100e95004039001" / "romfs", ec);
     // Non-ASCII folder name and an unpaired surrogate UTF-16 folder name (issue #25).
     std::filesystem::create_directories(dir / L"\u4e2d\u6587\u76ee\u5f55", ec);
+#ifdef _WIN32
     const std::wstring bad_utf16 = std::wstring(L"dlc_") + static_cast<wchar_t>(0xD800) + L"_folder";
     std::filesystem::create_directories(dir / bad_utf16, ec);
+#else
+    std::filesystem::create_directories(dir / "dlc_\xff_folder", ec);   // a name that is not valid UTF-8
+#endif
     config_set("process", "program_id", "0x0100E95004038000");
     config_set("aoc", "dir", dir.string().c_str());
     config_set("aoc", "list", "1");

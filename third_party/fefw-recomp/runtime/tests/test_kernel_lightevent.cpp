@@ -21,6 +21,12 @@
 #include "nxrt/kernel.h"
 #include "test_framework.h"
 
+#ifdef _WIN32
+#define NXRT_STD_THREAD_HANDLE(t) static_cast<HANDLE>((t).native_handle())
+#else
+#define NXRT_STD_THREAD_HANDLE(t) nxrt_pthread_handle((t).native_handle())
+#endif
+
 NXTEST_GROUP(kernel_lightevent)
 
 namespace ks = nxrt::kernel;
@@ -143,7 +149,7 @@ void auto_round_trips(const char* name, int waiters, int rounds) {
     stop = true;
     for (int i = 0; i < waiters; i++) signal_auto(e);                    // release every waiter for the exit check
     std::vector<HANDLE> hs;
-    for (auto& t : ts) hs.push_back(static_cast<HANDLE>(t.native_handle()));
+    for (auto& t : ts) hs.push_back(NXRT_STD_THREAD_HANDLE(t));
     bool joined = true;
     for (int tries = 0; tries < 2000; tries++) {                         // the exit wake-ups coalesce (an auto-clear signal while signaled is lost by design): keep signaling
         if (WaitForMultipleObjects(static_cast<DWORD>(hs.size()), hs.data(), TRUE, 10) != WAIT_TIMEOUT) break;

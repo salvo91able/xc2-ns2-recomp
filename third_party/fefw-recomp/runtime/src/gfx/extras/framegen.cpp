@@ -19,11 +19,17 @@
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
 
+#ifndef _WIN32
+#define HRESULT SlHresult   // sl_core_types.h declares it as `long`, which is 64 bits here
+#endif
 #include "../../../third_party/nvidia_streamline/include/sl.h"
 #include "../../../third_party/nvidia_streamline/include/sl_consts.h"
 #include "../../../third_party/nvidia_streamline/include/sl_dlss_g.h"
 #include "../../../third_party/nvidia_streamline/include/sl_pcl.h"
 #include "../../../third_party/nvidia_streamline/include/sl_reflex.h"
+#ifndef _WIN32
+#undef HRESULT
+#endif
 
 namespace nxrt::extras {
 namespace {

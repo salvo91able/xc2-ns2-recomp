@@ -18,6 +18,9 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#ifndef _WIN32
+#include <nxrt_seh.h>   // __try / __except on Linux; stays after the standard headers
+#endif
 
 NXTEST_GROUP(crash)
 

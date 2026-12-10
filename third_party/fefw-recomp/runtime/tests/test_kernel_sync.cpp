@@ -28,6 +28,12 @@
 #include "nxrt/svc.h"
 #include "test_framework.h"
 
+#ifdef _WIN32
+#define NXRT_STD_THREAD_HANDLE(t) static_cast<HANDLE>((t).native_handle())
+#else
+#define NXRT_STD_THREAD_HANDLE(t) nxrt_pthread_handle((t).native_handle())
+#endif
+
 NXTEST_GROUP(kernel_sync)
 
 namespace ks = nxrt::kernel;
@@ -55,7 +61,7 @@ bool slept_at_least(double ms_elapsed, double want_ms) { return ms_elapsed >= wa
 // Joins host threads, but no longer than 20 s overall. A deadlock ends the whole run with exit code 3 instead of hanging CTest.
 void join_host(const char* test, std::vector<std::thread>& ts) {
     std::vector<HANDLE> hs;
-    for (auto& t : ts) hs.push_back(static_cast<HANDLE>(t.native_handle()));
+    for (auto& t : ts) hs.push_back(NXRT_STD_THREAD_HANDLE(t));
     if (!hs.empty() && WaitForMultipleObjects(static_cast<DWORD>(hs.size()), hs.data(), TRUE, 20000) == WAIT_TIMEOUT) watchdog_abort(test);
     for (auto& t : ts) t.join();
 }

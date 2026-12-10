@@ -29,12 +29,17 @@ std::string lower_trimmed(std::string s) {
 // An SMBIOS string: HKLM\HARDWARE\DESCRIPTION\System\BIOS (Windows; Wine's wineboot fills it from SMBIOS), else the Linux DMI file
 // through Wine's Z: drive (on Windows that path does not exist).
 std::string smbios(const char* value, const char* dmi_file) {
+    std::string s;
+#ifdef _WIN32
     char buf[128] = {};
     DWORD n = sizeof buf;
     if (RegGetValueA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\BIOS", value, RRF_RT_REG_SZ, nullptr, buf, &n) == ERROR_SUCCESS)
         return lower_trimmed(buf);
     std::ifstream f(std::string("Z:\\sys\\class\\dmi\\id\\") + dmi_file);
-    std::string s;
+#else
+    (void)value;
+    std::ifstream f(std::string("/sys/class/dmi/id/") + dmi_file);
+#endif
     if (f && std::getline(f, s)) return lower_trimmed(s);
     return {};
 }

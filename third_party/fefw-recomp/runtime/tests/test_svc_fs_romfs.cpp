@@ -72,6 +72,9 @@ std::string utf8(const std::filesystem::path& p) {
 
 // Host paths of 240 characters or more get the extended-length prefix.
 std::filesystem::path long_path(const std::filesystem::path& p) {
+#ifndef _WIN32
+    return p;
+#endif
     const std::wstring w = p.wstring();
     if (w.size() < 240 || w.compare(0, 4, L"\\\\?\\") == 0) return p;
     if (w.compare(0, 2, L"\\\\") == 0) return std::filesystem::path(L"\\\\?\\UNC\\" + w.substr(2));
@@ -84,10 +87,15 @@ struct TempTree {
     TempTree() {
         static std::atomic<unsigned> seq{0};
         std::error_code ec;
+#ifdef _WIN32
         std::wstring base = std::filesystem::temp_directory_path(ec).wstring();
         while (!base.empty() && base.back() == L'\\') base.pop_back();   // the temp path ends with a separator
         root = std::filesystem::path(L"\\\\?\\" + base + L"\\nxrt_romfs_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
                                      std::to_wstring(seq++));
+#else
+        root = std::filesystem::temp_directory_path(ec) / ("nxrt_romfs_" + std::to_string(GetCurrentProcessId()) + "_" +
+                                                           std::to_string(seq++));
+#endif
         std::filesystem::create_directories(root, ec);
     }
     ~TempTree() {

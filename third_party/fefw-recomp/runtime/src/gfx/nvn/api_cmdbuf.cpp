@@ -296,14 +296,10 @@ struct CmdBufPool {
     std::mutex mu;
     struct Entry { uint8_t* ptr; size_t cap; };
     std::vector<Entry> free_list;
-    ~CmdBufPool() {
-        for (const Entry& e : free_list) std::free(e.ptr);
-        free_list.clear();
-    }
 };
 CmdBufPool& cmd_buf_pool() {
-    static CmdBufPool p;
-    return p;
+    static CmdBufPool* p = new CmdBufPool;   // never destroyed: lists in other static objects release into it at exit
+    return *p;
 }
 }  // namespace
 

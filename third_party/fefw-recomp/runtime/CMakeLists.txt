@@ -2,6 +2,7 @@
 # nxrt: game-independent runtime skeleton (OS/HLE layer) for the Metroid Prime Remastered static recompilation.
 # Build: scripts\build.ps1   (clang-cl + Ninja, Release)   Test: ctest --test-dir build\release
 cmake_minimum_required(VERSION 3.25)
+# Linux builds (docs/LINUX.md): clang, with the Win32 calls of the sources served by compat/linux.
 # Static MSVC runtime (/MT): players need no Visual C++ Redistributable. Set before project() so every target below, third-party code
 # included, uses it; the libraries this one links must agree (a mismatch is a link error).
 if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
@@ -15,7 +16,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 11)
 
 if(NOT WIN32)
-    message(FATAL_ERROR "nxrt targets native Windows x64 only")
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+        message(FATAL_ERROR "nxrt targets x86-64 Windows or x86-64 Linux")
+    endif()
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "the Linux build needs clang (-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)")
+    endif()
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
 option(NXRT_BUILD_TESTS "Build the nxrt_tests executable and register its CTest entries" ON)
@@ -28,11 +35,17 @@ if(NOT EXISTS "${NXRT_RECOMP_INCLUDE}/nxrecomp/ctx.h" AND EXISTS "${CMAKE_CURREN
     set(NXRT_RECOMP_INCLUDE "${_nxrt_ri}" CACHE PATH "Directory that holds nxrecomp/" FORCE)
 endif()
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    add_compile_options(/W3 -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type-mismatch
-                        -Wno-cast-function-type-strict -Wno-language-extension-token)
+if(WIN32)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options(/W3 -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type-mismatch
+                            -Wno-cast-function-type-strict -Wno-language-extension-token)
+    endif()
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0A00)
+else()
+    add_subdirectory(compat/linux)      # nxrt_compat: <windows.h> and friends on POSIX
+    # -mcx16: 16-byte guest atomics. No -march=native: a build must run on any x86-64 with SSE4.2 + CMPXCHG16B.
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-mcx16;-msse4.2;-fno-strict-aliasing;-fno-omit-frame-pointer;-Wno-unused-parameter;-Wno-missing-field-initializers>")
 endif()
-add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0A00)
 
 option(NXRT_BUILD_GFX "Build the graphics shell (SDL3 + Vulkan + NVN front end, src/gfx, cmake/gfx.cmake)" ON)
 # Game modules (games/<id>/, docs/GAME_BOUNDARY.md): the title-specific code a game exe links. The test executables register one of them, so
@@ -45,17 +58,37 @@ if(NOT NXRT_BUILD_GAMES OR NOT NXRT_TEST_GAME IN_LIST NXRT_GAMES)
 endif()
 
 file(GLOB_RECURSE NXRT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+if(NOT WIN32)
+    list(FILTER NXRT_SOURCES EXCLUDE REGEX "media/movie_mf[.]cpp$")   # Media Foundation; compat/linux/runtime/movie_mf_stub.cpp instead
+    list(FILTER NXRT_SOURCES EXCLUDE REGEX "services/(audio_xaudio2|audio_devices)[.]cpp$")   # replaced by the SDL3 sink below
+    list(APPEND NXRT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/compat/linux/runtime/movie_mf_stub.cpp")
+endif()
 list(FILTER NXRT_SOURCES EXCLUDE REGEX "/src/gfx/")   # the graphics shell is its own library (cmake/gfx.cmake)
 add_library(nxrt STATIC ${NXRT_SOURCES})
 target_include_directories(nxrt PUBLIC include)
 if(EXISTS "${NXRT_RECOMP_INCLUDE}")
     target_include_directories(nxrt PUBLIC "${NXRT_RECOMP_INCLUDE}")
 endif()
-target_link_libraries(nxrt PUBLIC psapi)
+if(WIN32)
+    target_link_libraries(nxrt PUBLIC psapi)
+else()
+    target_link_libraries(nxrt PUBLIC nxrt_compat)
+endif()
 # FFmpeg as the hardware movie decoder (src/media/video_ffmpeg.cpp): the emulators do it this way - libavcodec with
 # D3D11VA on NVIDIA and Vulkan elsewhere. Off unless a build of FFmpeg is pointed at.
 set(NXRT_FFMPEG_DIR "" CACHE PATH "FFmpeg shared build (include/, lib/avcodec.lib) for the hardware movie decoder")
-if(NXRT_FFMPEG_DIR AND EXISTS "${NXRT_FFMPEG_DIR}/include/libavcodec/avcodec.h")
+if(NOT WIN32)
+    # Linux: the system FFmpeg (VAAPI / Vulkan Video / NVDEC hardware decoding). -DNXRT_FFMPEG=OFF builds without it.
+    option(NXRT_FFMPEG "Use the system FFmpeg as the hardware movie decoder" ON)
+    if(NXRT_FFMPEG)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(NXRT_AV IMPORTED_TARGET libavcodec libavutil)
+        if(NXRT_AV_FOUND)
+            target_compile_definitions(nxrt PRIVATE NXRT_HAVE_FFMPEG=1)
+            target_link_libraries(nxrt PUBLIC PkgConfig::NXRT_AV)
+        endif()
+    endif()
+elseif(NXRT_FFMPEG_DIR AND EXISTS "${NXRT_FFMPEG_DIR}/include/libavcodec/avcodec.h")
     target_include_directories(nxrt PRIVATE "${NXRT_FFMPEG_DIR}/include")
     target_compile_definitions(nxrt PRIVATE NXRT_HAVE_FFMPEG=1)
     target_link_libraries(nxrt PUBLIC "${NXRT_FFMPEG_DIR}/lib/avcodec.lib" "${NXRT_FFMPEG_DIR}/lib/avutil.lib")
@@ -66,6 +99,9 @@ include(cmake/media_deps.cmake)   # libvpx for the Switch 2 video decoders (opti
 if(NXRT_BUILD_TESTS)
     enable_testing()
     file(GLOB NXRT_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
+    if(NOT WIN32)
+        list(FILTER NXRT_TEST_SOURCES EXCLUDE REGEX "test_movie_mf[.]cpp$")   # Media Foundation (Switch 1 movies)
+    endif()
     # The tests of the test game's own runtime-side code (games/<id>/tests/core) run in the same executable.
     if(NXRT_TEST_GAME)
         file(GLOB NXRT_GAME_CORE_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/games/${NXRT_TEST_GAME}/tests/core/*.cpp")
@@ -78,7 +114,12 @@ if(NXRT_BUILD_TESTS)
     target_compile_definitions(nxrt_tests PRIVATE NXRT_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     # A linker map next to the exe: the crash handler and the watchdog name host code from it. Keep host allocations low
     # (HIGHENTROPYVA:NO) so the guest ranges at 0x71_0000_0000 and up are free; a 64 MiB main stack.
-    target_link_options(nxrt_tests PRIVATE /MAP /STACK:67108864 /HIGHENTROPYVA:NO /DEBUG)
+    if(WIN32)
+        target_link_options(nxrt_tests PRIVATE /MAP /STACK:67108864 /HIGHENTROPYVA:NO /DEBUG)
+    else()
+        # exported symbols let the crash handler and the watchdog name host frames (dladdr); the main stack is the rlimit
+        set_target_properties(nxrt_tests PROPERTIES ENABLE_EXPORTS ON)
+    endif()
 
     # One CTest entry per test group; the group names are listed by `nxrt_tests --list`. The list is read at configure
     # time from the NXTEST_GROUP lines of the test sources so that CMake needs no edit when a group is added.
@@ -114,6 +155,15 @@ if(NXRT_BUILD_GAMES)
     foreach(_game ${NXRT_GAMES})
         add_subdirectory(games/${_game})
     endforeach()
+endif()
+if(NOT WIN32)
+    if(TARGET SDL3::SDL3-static)
+        target_sources(nxrt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat/linux/runtime/audio_sdl.cpp")
+        target_link_libraries(nxrt PUBLIC SDL3::SDL3-static)
+        target_compile_definitions(nxrt PRIVATE NXRT_HAVE_SDL=1)
+    else()
+        target_sources(nxrt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat/linux/runtime/audio_none.cpp")
+    endif()
 endif()
 # The launcher's branding and factory settings: the data part of one game module and its launcher.rc (version info, manifest). Without that
 # module the launcher builds unbranded, with no resources.

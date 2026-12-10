@@ -8,6 +8,9 @@
 
 #include <windows.h>
 #include <dbghelp.h>
+#ifndef _WIN32
+#include <nxrt_elf.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -404,10 +407,37 @@ bool map_matches_module(const std::string& text, HMODULE mod) {
 // Defined below, once symbols_load_image_map exists: the map of the module this code is in, when that is not the exe.
 size_t load_self_image_map();
 
+#ifndef _WIN32
+// The function symbols of an ELF file (.symtab, else .dynsym), relative to the file's lowest load address.
+std::shared_ptr<Table> table_from_elf(const std::string& path) {
+    auto t = std::make_shared<Table>();
+    char buf[4096];
+    for (const auto& s : nxrt_elf_functions(path))
+        t->entries.push_back({s.first, UnDecorateSymbolName(s.second.c_str(), buf, sizeof buf, UNDNAME_NAME_ONLY) ? std::string(buf) : s.second});
+    std::sort(t->entries.begin(), t->entries.end(), [](const Entry& a, const Entry& b) { return a.rva < b.rva; });
+    return t;
+}
+#endif
+
 }  // namespace
 
 size_t symbols_load_map(const char* map_path) {
     const bool explicit_path = map_path && *map_path;
+#ifndef _WIN32
+    if (!explicit_path) {
+        auto t = table_from_elf(module_path(GetModuleHandleA(nullptr)));
+        const size_t n = t->entries.size();
+        const std::string exe = module_path(GetModuleHandleA(nullptr));
+        {
+            std::lock_guard<std::mutex> lk(g_path_mu);
+            g_loaded_path = n ? exe : std::string();
+        }
+        symbols_load_guest_names(names_path_for_map(exe).c_str());
+        apply_guest_names(*t);
+        install_table(std::move(t));
+        return n + load_self_image_map();
+    }
+#endif
     std::string path = explicit_path ? std::string(map_path) : default_map_path();
     std::string text;
     bool found = read_file(path, text);
@@ -468,6 +498,15 @@ size_t symbols_count() { return current_table()->entries.size(); }
 size_t symbols_load_image_map(void* module, const char* map_path) {
     const HMODULE mod = static_cast<HMODULE>(module);
     if (!mod) return 0;
+#ifndef _WIN32
+    if (!map_path || !*map_path) {
+        auto t = table_from_elf(module_path(mod));
+        apply_guest_names(*t);
+        const size_t n = t->entries.size();
+        install_image(reinterpret_cast<uintptr_t>(mod), file_name_of(module_path(mod)), module_path(mod), n ? t : nullptr);
+        return n;
+    }
+#endif
     const std::string path = map_path && *map_path ? std::string(map_path) : map_path_for_module(mod);
     std::string text;
     if (path.empty() || !read_file(path, text) || !map_matches_module(text, mod)) {
@@ -506,6 +545,9 @@ size_t load_self_image_map() {
         return 0;
     }
     if (self == GetModuleHandleA(nullptr)) return 0;  // the monolithic build: the exe's own map already covers it
+#ifndef _WIN32
+    return symbols_load_image_map(self, nullptr);
+#endif
     const std::string beside = map_path_for_module(self);
     if (!beside.empty()) {
         const size_t n = symbols_load_image_map(self, beside.c_str());

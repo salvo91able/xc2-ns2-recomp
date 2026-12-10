@@ -14,6 +14,9 @@
 #include "nxrt/memory.h"
 #include "nxrt/write_watch.h"
 #include "test_framework.h"
+#ifndef _WIN32
+#include <nxrt_seh.h>   // __try / __except on Linux; stays after the standard headers
+#endif
 
 NXTEST_GROUP(write_watch)
 
@@ -100,7 +103,9 @@ NXTEST(file_read_into_armed_pages) {
     CHECK(ww::arm(r, 8, 3));
     DWORD got = 0;
     SetFilePointer(h, 0, nullptr, FILE_BEGIN);
+#ifdef _WIN32   // Linux userfaultfd write protection lets the kernel write and records the page
     CHECK(!ReadFile(h, dst, static_cast<DWORD>(data.size()), &got, nullptr));   // what the scope is for: the kernel cannot write read-only pages
+#endif
     {
         const ww::OsWriteScope ws(dst, data.size());
         CHECK(!ww::arm(r, 8, 3));                              // no arming while the read is in progress
