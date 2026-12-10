@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Errors, time, modules, environment, strings and process information.
 #include "win_internal.h"
+#include <climits>
 #include <atomic>
 #include <psapi.h>
 

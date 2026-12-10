@@ -10,6 +10,7 @@ work=$(mktemp -d)
 mkdir -p "$work/home" "$work/nosites" "$work/dump/romfs"
 export HOME="$work/home"
 export XC2_SITES="$work/nosites"
+export XC2_BUILD_ARGS="-k 0"
 tar -xzf "$package" -C "$work"
 root=$(echo "$work"/xc2-ns2-linux-*)
 

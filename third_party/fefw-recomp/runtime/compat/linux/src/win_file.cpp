@@ -2,6 +2,7 @@
 // HANDLE bookkeeping and the file calls. Paths arrive as UTF-8 or wide; backslashes are accepted as separators.
 #include "win_internal.h"
 
+#include <climits>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>

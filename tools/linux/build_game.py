@@ -153,7 +153,10 @@ def build(args, lift_dir, build_dir):
     if subprocess.run(command).returncode:
         die('cmake could not configure the project')
     stage('compile and link')
-    if subprocess.run(['cmake', '--build', str(build_dir), '--target', 'xc2_boot', '--parallel', str(args.jobs)]).returncode:
+    command = ['cmake', '--build', str(build_dir), '--target', 'xc2_boot', '--parallel', str(args.jobs)]
+    if os.environ.get('XC2_BUILD_ARGS'):   # for ninja itself, e.g. "-k 0" to see every error
+        command += ['--'] + shlex.split(os.environ['XC2_BUILD_ARGS'])
+    if subprocess.run(command).returncode:
         die('the build failed')
 
 
