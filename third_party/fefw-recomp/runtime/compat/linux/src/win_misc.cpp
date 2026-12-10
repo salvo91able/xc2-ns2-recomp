@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Errors, time, modules, environment, strings and process information.
 #include "win_internal.h"
+#include <atomic>
 #include <psapi.h>
 
 #include <dlfcn.h>
@@ -126,7 +127,12 @@ LONG CompareFileTime(const FILETIME* a, const FILETIME* b) {
 // ---- process --------------------------------------------------------------------------------------------------------
 HANDLE GetCurrentProcess() { return reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-1)); }
 DWORD GetCurrentProcessId() { return static_cast<DWORD>(getpid()); }
-void ExitProcess(UINT code) { exit(static_cast<int>(code)); }
+// Like Windows: no static destructors or atexit handlers (other threads are still running and would be pulled apart),
+// only the C streams are flushed.
+void ExitProcess(UINT code) {
+    fflush(nullptr);
+    _exit(static_cast<int>(code));
+}
 BOOL SetPriorityClass(HANDLE, DWORD) { return TRUE; }
 
 static void ft_from_us(uint64_t us, LPFILETIME ft) {
@@ -528,6 +534,18 @@ DWORD GetWindowThreadProcessId(HWND, LPDWORD pid) {
     if (pid) *pid = 0;
     return 0;
 }
-short GetAsyncKeyState(int) { return 0; }
+namespace {
+std::atomic<short (*)(int)> g_key_provider{nullptr};
+std::atomic<int (*)(int)> g_metrics_provider{nullptr};
+}
+void nxrt_set_async_key_provider(short (*provider)(int vk)) { g_key_provider.store(provider); }
+void nxrt_set_system_metrics_provider(int (*provider)(int index)) { g_metrics_provider.store(provider); }
+short GetAsyncKeyState(int vk) {
+    const auto p = g_key_provider.load();
+    return p ? p(vk) : 0;
+}
 BOOL GetCursorPos(POINT*) { return FALSE; }
-int GetSystemMetrics(int) { return 0; }
+int GetSystemMetrics(int index) {
+    const auto p = g_metrics_provider.load();
+    return p ? p(index) : 0;
+}

@@ -7,6 +7,10 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <cstdint>
+#ifndef _WIN32
+#include <windows.h>   // compat/linux: the VK_ and SM_ codes, and the provider hooks
+#include <atomic>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -322,6 +326,90 @@ void translate(const SDL_Event& ev) {
     }
 }
 
+#ifndef _WIN32
+// The Win32 keyboard and screen-size queries the game code makes (compat/linux), answered from SDL.
+std::atomic<bool> g_vk_down[256];
+std::atomic<bool> g_vk_tapped[256];   // went down since the last query
+
+int vk_of(SDL_Keycode key, SDL_Scancode sc) {
+    if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) return '1' + (sc - SDL_SCANCODE_1);   // the digit row, whatever the layout
+    if (sc == SDL_SCANCODE_0) return '0';
+    if (key >= 'a' && key <= 'z') return 'A' + static_cast<int>(key - 'a');
+    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) return VK_F1 + (sc - SDL_SCANCODE_F1);
+    switch (sc) {
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return VK_RETURN;
+        case SDL_SCANCODE_ESCAPE: return VK_ESCAPE;
+        case SDL_SCANCODE_BACKSPACE: return VK_BACK;
+        case SDL_SCANCODE_TAB: return VK_TAB;
+        case SDL_SCANCODE_SPACE: return VK_SPACE;
+        case SDL_SCANCODE_PAGEUP: return VK_PRIOR;
+        case SDL_SCANCODE_PAGEDOWN: return VK_NEXT;
+        case SDL_SCANCODE_END: return VK_END;
+        case SDL_SCANCODE_HOME: return VK_HOME;
+        case SDL_SCANCODE_LEFT: return VK_LEFT;
+        case SDL_SCANCODE_UP: return VK_UP;
+        case SDL_SCANCODE_RIGHT: return VK_RIGHT;
+        case SDL_SCANCODE_DOWN: return VK_DOWN;
+        case SDL_SCANCODE_INSERT: return VK_INSERT;
+        case SDL_SCANCODE_DELETE: return VK_DELETE;
+        case SDL_SCANCODE_LSHIFT: return VK_LSHIFT;
+        case SDL_SCANCODE_RSHIFT: return VK_RSHIFT;
+        case SDL_SCANCODE_LCTRL: return VK_LCONTROL;
+        case SDL_SCANCODE_RCTRL: return VK_RCONTROL;
+        case SDL_SCANCODE_LALT: return VK_LMENU;
+        case SDL_SCANCODE_RALT: return VK_RMENU;
+        case SDL_SCANCODE_SEMICOLON: return VK_OEM_1;
+        case SDL_SCANCODE_EQUALS: return VK_OEM_PLUS;
+        case SDL_SCANCODE_COMMA: return VK_OEM_COMMA;
+        case SDL_SCANCODE_MINUS: return VK_OEM_MINUS;
+        case SDL_SCANCODE_PERIOD: return VK_OEM_PERIOD;
+        case SDL_SCANCODE_SLASH: return VK_OEM_2;
+        case SDL_SCANCODE_GRAVE: return VK_OEM_3;
+        case SDL_SCANCODE_LEFTBRACKET: return VK_OEM_4;
+        case SDL_SCANCODE_BACKSLASH: return VK_OEM_5;
+        case SDL_SCANCODE_RIGHTBRACKET: return VK_OEM_6;
+        case SDL_SCANCODE_APOSTROPHE: return VK_OEM_7;
+        default: return 0;
+    }
+}
+
+void vk_set(int vk, bool down) {
+    if (vk <= 0 || vk > 255) return;
+    if (down && !g_vk_down[vk].exchange(true)) g_vk_tapped[vk] = true;
+    if (!down) g_vk_down[vk] = false;
+    // Win32 also reports the side-independent modifier codes
+    const auto both = [](int left, int right, int generic) { g_vk_down[generic] = g_vk_down[left] || g_vk_down[right]; };
+    if (vk == VK_LSHIFT || vk == VK_RSHIFT) both(VK_LSHIFT, VK_RSHIFT, VK_SHIFT);
+    if (vk == VK_LCONTROL || vk == VK_RCONTROL) both(VK_LCONTROL, VK_RCONTROL, VK_CONTROL);
+    if (vk == VK_LMENU || vk == VK_RMENU) both(VK_LMENU, VK_RMENU, VK_MENU);
+}
+
+void vk_track(const SDL_Event& ev) {
+    if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
+        vk_set(vk_of(ev.key.key, ev.key.scancode), ev.type == SDL_EVENT_KEY_DOWN);
+    } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        const int vk = ev.button.button == SDL_BUTTON_LEFT ? VK_LBUTTON : ev.button.button == SDL_BUTTON_RIGHT ? VK_RBUTTON
+                     : ev.button.button == SDL_BUTTON_MIDDLE ? VK_MBUTTON : ev.button.button == SDL_BUTTON_X1 ? VK_XBUTTON1 : VK_XBUTTON2;
+        vk_set(vk, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+    }
+}
+
+short vk_state(int vk) {
+    if (vk <= 0 || vk > 255) return 0;
+    int r = g_vk_down[vk] ? 0x8000 : 0;
+    if (g_vk_tapped[vk].exchange(false)) r |= 1;
+    return static_cast<short>(r);
+}
+
+int screen_metric(int index) {
+    if (index != SM_CXSCREEN && index != SM_CYSCREEN) return 0;
+    const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    if (!mode) return 0;
+    const float density = mode->pixel_density > 0.f ? mode->pixel_density : 1.f;
+    return static_cast<int>((index == SM_CXSCREEN ? mode->w : mode->h) * density);
+}
+#endif
+
 }  // namespace
 
 // ---- lifecycle ----------------------------------------------------------------------------------------------------
@@ -342,6 +430,10 @@ bool init(const InitOptions& opt) {
     }
     g_inited = true;
     g_quit = false;
+#ifndef _WIN32
+    nxrt_set_async_key_provider(vk_state);
+    nxrt_set_system_metrics_provider(screen_metric);
+#endif
     const int v = SDL_GetVersion();
     NXLOG_I(kTag, "SDL %d.%d.%d initialised (gamepads %s)", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v),
             SDL_VERSIONNUM_MICRO(v), opt.gamepads ? "on" : "off");
@@ -415,6 +507,17 @@ void set_window_title(const char* title) {
 const char* window_title() { return g_title; }
 
 void pixel_size(int* w, int* h) { current_pixel_size(w, h); }
+
+bool pointer_position(float* nx, float* ny) {
+    if (!g_window || !nx || !ny) return false;
+    int w = 0, h = 0;
+    if (!SDL_GetWindowSize(g_window, &w, &h) || w <= 0 || h <= 0) return false;
+    float x = 0.f, y = 0.f;
+    SDL_GetMouseState(&x, &y);   // relative to the window that has the mouse focus
+    *nx = x / static_cast<float>(w);
+    *ny = y / static_cast<float>(h);
+    return true;
+}
 
 bool set_window_size(int w, int h) {
     if (!g_window) return false;
@@ -623,6 +726,9 @@ int pump_events(bool wait, int timeout_ms) {
     }
     while (have) {
         ++handled;
+#ifndef _WIN32
+        vk_track(ev);
+#endif
         translate(ev);
         have = SDL_PollEvent(&ev);
     }

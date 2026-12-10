@@ -30,6 +30,7 @@ void* native_hwnd();                          // the Win32 HWND of the window (n
 void set_window_title(const char* title);
 const char* window_title();                   // the last title set on the window ("" before create_window)
 void pixel_size(int* w, int* h);              // client size in pixels (0, 0 while minimised)
+bool pointer_position(float* nx, float* ny);  // the mouse over the client area, 0..1 each way; false without a window
 bool set_window_size(int w, int h);           // windowed size in screen coordinates
 bool minimized();
 bool focused();

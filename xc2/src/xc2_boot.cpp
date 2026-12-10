@@ -480,7 +480,7 @@ void LiveInput::write_raw_frame() {
     }
     CreateDirectoryA("shots_raw", nullptr);
     char path[64];
-    std::snprintf(path, sizeof path, "shots_raw\\frame_%04u.bin", shot_raw_idx++);
+    std::snprintf(path, sizeof path, "shots_raw/frame_%04u.bin", shot_raw_idx++);
     if (FILE* f = std::fopen(path, "wb")) {
         const uint32_t head[2] = {w, h};
         std::fwrite(head, sizeof head, 1, f);
@@ -498,9 +498,16 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
     bool mouse_moved = false;                   // the mouse counts moved this poll (for [prompts] style = auto)
     // Keys belong to the window that has the focus. SDL's own focus flag never changes here (nothing pumps its event
     // queue), so ask Win32 for the foreground window: the same answer without needing an event pump.
+#ifdef _WIN32
     const HWND own = static_cast<HWND>(nxrt::platform::native_hwnd());
     const HWND fg = ::GetForegroundWindow();
     const bool focused = own && fg == own;
+#else
+    const bool focused = nxrt::platform::focused();   // the pump below keeps SDL's focus flag current
+    // stand-ins for the two window handles below: "there is a window" and "it is in the foreground"
+    const HWND own = nxrt::platform::has_window() ? static_cast<HWND>(nxrt::platform::native_window()) : nullptr;
+    const HWND fg = focused ? own : nullptr;
+#endif
     const bool menu_blocked = nxrt::play::overlay_blocks_game();
     // [xc2] frame_boundary = 1 gives play mode a frame clock (frame_boundary_tick), which is the only one XC2 has: the game
     // names no frame_update site, so play's own Update hook never runs and stats().frames stays 0. One line two seconds in,
@@ -727,7 +734,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             }
         } else if (f12_left > 0 && g_renderer) {
             char path[64];
-            std::snprintf(path, sizeof path, "shots_manual\\shot_%04u.png", ++shots);
+            std::snprintf(path, sizeof path, "shots_manual/shot_%04u.png", ++shots);
             CreateDirectoryA("shots_manual", nullptr);
             g_renderer->request_screenshot(path);
             if (--f12_left == 0) NXLOG_I("input", "F12: %u screenshots written", shots);
@@ -764,7 +771,15 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
     if (!touch_off && focused && own && !menu_blocked) {
         POINT pt{};
         RECT rc{};
+#ifdef _WIN32
         if (::GetCursorPos(&pt) && ::ScreenToClient(own, &pt) && ::GetClientRect(own, &rc)) {
+#else
+        float nx = 0.f, ny = 0.f;
+        if (nxrt::platform::pointer_position(&nx, &ny)) {
+            rc = RECT{0, 0, 1280, 720};
+            pt.x = static_cast<LONG>(nx * 1280.f);
+            pt.y = static_cast<LONG>(ny * 720.f);
+#endif
             const int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
             const bool lmb = (::GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             if (lmb && cw > 0 && ch > 0) {
@@ -1552,7 +1567,7 @@ static void arm_frame_rate(uint64_t main_base) {
     // [xc2] fps_interval (default 2): the game's "vsyncs per frame". 2 with period 1/(2 fps) is the shipping arrangement;
     // 1 makes the period 1/fps itself, as the NS1 patch page does (frame_rate.c interval_store), which also changes what
     // the code that counts vsyncs (present requests, lip sync) sees.
-    const int64_t nvsync = (std::max)(1LL, nxrt::config_get_int("xc2", "fps_interval", 2));
+    const int64_t nvsync = (std::max)(int64_t{1}, static_cast<int64_t>(nxrt::config_get_int("xc2", "fps_interval", 2)));
     const float period = static_cast<float>(1.0 / (static_cast<double>(nvsync) * static_cast<double>(fps)));
     if (!nxrt::mem::protect(period_addr, 4, nxrt::mem::Prot::RW)) {
         NXLOG_W("xc2", "frame rate: cannot make the vsync period writable: the game keeps its own 30 fps step");
@@ -3742,7 +3757,7 @@ int main(int argc, char **argv) {
         else die("usage: xc2_boot --exefs DIR [--link host|rtld] [--gfx window|headless] [--prepare-shaders] [--log FILE]");
     }
     if (!prepare_only && exefs.empty()) die("--exefs is required: point it at the ExeFS you dumped from your own copy");
-    if (!exefs.empty() && exefs.back() == '\\') exefs.pop_back();
+    if (!exefs.empty() && (exefs.back() == '\\' || exefs.back() == '/')) exefs.pop_back();
 
     // The game boundary: the core facts plus the factory bindings above, so play mode's binding engine has something to
     // apply. Before nxrt::init reads the title facts.
@@ -3799,6 +3814,7 @@ int main(int argc, char **argv) {
         if (!nxrt::platform::create_window(wd)) die("cannot create the window");
         // Paint the window background black immediately and apply a custom local .ico (if present) for the
         // taskbar, Alt+Tab switcher and title bar before entering fullscreen and creating the swapchain.
+#ifdef _WIN32
         if (HWND hwnd = static_cast<HWND>(nxrt::platform::native_hwnd())) {
             ::SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(::GetStockObject(BLACK_BRUSH)));
             const int big_cx = ::GetSystemMetrics(SM_CXICON);
@@ -3846,6 +3862,7 @@ int main(int argc, char **argv) {
                 ::ReleaseDC(hwnd, hdc);
             }
         }
+#endif
     } else {
         const int hw = static_cast<int>(nxrt::config_get_int("gfx", "window_width", 0));
         const int hh = static_cast<int>(nxrt::config_get_int("gfx", "window_height", 0));
@@ -4050,7 +4067,7 @@ int main(int argc, char **argv) {
 
     // 1+2. map and register
     for (const ModEntry &g : module_table()) {
-        const std::string path = exefs + "\\" + g.file;
+        const std::string path = exefs + "/" + g.file;
         if (!file_exists(path)) die("module file not found: %s", path.c_str());
         nxrt::LoadOptions lo;
         lo.name = g.file;
