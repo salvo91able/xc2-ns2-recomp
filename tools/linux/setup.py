@@ -43,7 +43,7 @@ def default_install():
 
 
 def check_requirements():
-    missing = [t for t in ('clang', 'clang++', 'cmake', 'ninja', 'dotnet', 'patch', 'pkg-config') if not shutil.which(t)]
+    missing = [t for t in ('clang', 'clang++', 'cmake', 'ninja', 'git', 'dotnet', 'patch', 'pkg-config') if not shutil.which(t)]
     modules = [m for m in ('capstone', 'lz4', 'zstandard') if importlib.util.find_spec(m) is None]
     libs = []
     if shutil.which('pkg-config'):
@@ -63,7 +63,7 @@ def check_requirements():
     if shutil.which('dotnet') and not any(line.startswith(('10.', '11.')) for line in sdks.splitlines()):
         lines.append('the shader translator needs the .NET 10 SDK')
     if lines:
-        lines.append('Arch: sudo pacman -S --needed base-devel clang cmake ninja python-capstone python-lz4 '
+        lines.append('Arch: sudo pacman -S --needed base-devel git clang cmake ninja python-capstone python-lz4 '
                      'python-zstandard dotnet-sdk ffmpeg dav1d libvpx libvorbis')
         build_game.die('\n  '.join(lines))
 

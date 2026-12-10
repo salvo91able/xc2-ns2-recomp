@@ -13,7 +13,7 @@ x86-64, a Vulkan 1.3 GPU with its driver, 16 GB of RAM, about 60 GB of free disk
 Arch:
 
 ```sh
-sudo pacman -S --needed base-devel clang cmake ninja pkgconf patch python python-capstone python-lz4 \
+sudo pacman -S --needed base-devel git clang cmake ninja pkgconf patch python python-capstone python-lz4 \
     python-zstandard dotnet-sdk ffmpeg dav1d libvpx libvorbis vulkan-icd-loader rust
 ```
 
@@ -51,7 +51,7 @@ set -a; . ./launch.env; set +a
 
 The setup fetches two pinned archives named in `tools/setup/deps.lock.json` and checks their SHA-256: the lifter
 (`nxrecomp`, from GitHub) and the Ryubing sources the shader translator is built from (git.ryujinx.app). NuGet and
-CMake's FetchContent need the network too. If an archive cannot be fetched, download it yourself and pass it with
+CMake's FetchContent need the network too, and the build clones astc-encoder 5.7.0 for the texture transcoder. If an archive cannot be fetched, download it yourself and pass it with
 `--nxrecomp <file>` or `--ryubing <file or folder>`.
 
 ## Pieces

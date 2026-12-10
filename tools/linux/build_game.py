@@ -19,6 +19,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 NX = REPO / 'third_party' / 'nxrecomp' / 'recomp'
+ASTCENC_URL = 'https://github.com/ARM-software/astc-encoder.git'
+ASTCENC_TAG = '5.7.0'
+ASTCENC_COMMIT = 'baff485b0ff36d2f95d28961605106502c653966'
 # Guest load addresses (recomp/games/xc2ns2/config.py). rtld goes first: it is the entry.
 MODULES = (('rtld', 0x7700000000), ('main', 0x7100000000), ('subsdk0', 0x7600000000), ('subsdk1', 0x7640000000),
            ('subsdk2', 0x7680000000), ('subsdk3', 0x76C0000000), ('sdk', 0x7500000000))
@@ -98,7 +101,26 @@ def lift(args, lift_dir):
         stamp_file.write_text(stamp)
 
 
+def fetch_astcenc():
+    """The one source of the ASTC -> BC7 transcoder that is not in the tree (tools/textures/THIRD_PARTY.md)."""
+    dest = REPO / 'third_party' / 'fefw-recomp' / 'tools' / 'textures' / 'third_party' / 'astc-encoder'
+    if (dest / 'Source' / 'astcenc.h').is_file():
+        return
+    stage(f'fetch astc-encoder {ASTCENC_TAG}')
+    partial = dest.with_name(dest.name + '.partial')
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    if subprocess.run(['git', 'clone', '--quiet', '--depth', '1', '--branch', ASTCENC_TAG, ASTCENC_URL, str(partial)]).returncode:
+        die(f'astc-encoder could not be cloned: clone {ASTCENC_URL} (tag {ASTCENC_TAG}) into {dest}')
+    head = subprocess.run(['git', '-C', str(partial), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    if head != ASTCENC_COMMIT:
+        die(f'tag {ASTCENC_TAG} of astc-encoder is commit {head}, not the pinned {ASTCENC_COMMIT}')
+    shutil.rmtree(dest, ignore_errors=True)
+    partial.rename(dest)
+
+
 def build(args, lift_dir, build_dir):
+    fetch_astcenc()
     stage('configure')
     command = ['cmake', '-S', str(REPO / 'xc2' / 'linux'), '-B', str(build_dir), '-G', 'Ninja',
                '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=clang', '-DCMAKE_CXX_COMPILER=clang++',
