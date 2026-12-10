@@ -95,6 +95,8 @@ The underlying Switch/NVN layer lives in `third_party/fefw-recomp/`, while every
 
 Requirements: **Native Windows 11 x64** *(primary target covered by release testing; Windows 10 x64 and Linux / SteamOS / Proton / Wine receive best-effort compatibility without guaranteed full regression support — community PRs and forks are welcome)*, **Vulkan 1.3 GPU**, **16 GB+ RAM**, **~60 GB free disk** (for source checkout + lifted C++ + objects), and the dev toolchain (VS Build Tools, LLVM/`clang-cl`, CMake + Ninja, .NET 10 SDK, Vulkan SDK, Python 3.12+, PowerShell 7). Full steps: [docs/BUILD.md](docs/BUILD.md) & [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md).
 
+**Linux without Wine or Proton (experimental):** a native build and a Rust launcher, see [tools/linux/README.md](tools/linux/README.md).
+
 ```powershell
 # Place your 3.0.1 ExeFS modules in xc2\game\xc2ns301\
 .\tools\build\build.ps1 -Exefs xc2\game\xc2ns301 -Run:$false -LiftOnly `

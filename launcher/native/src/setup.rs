@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Runs tools/linux/setup.py and follows it: its "@progress setup <done> <total>" and "@step <name>" lines on stdout,
+//! and the live detail of <install>/setup/status.json.
+
+use crate::config::{expand, Config};
+use std::path::Path;
+use std::process::Command;
+
+pub fn command(repo: &Path, config: &Config, check_only: bool) -> Result<Command, &'static str> {
+    let mut c = Command::new("python3");
+    c.arg("-u").arg(repo.join("tools/linux/setup.py")).current_dir(repo);
+    if check_only {
+        c.arg("--check");
+        return Ok(c);
+    }
+    c.arg("--install").arg(config.install_dir());
+    match config.source.as_str() {
+        "nup" => {
+            let nup = expand(&config.nup);
+            if config.nup.trim().is_empty() || !nup.is_file() {
+                return Err("nup");
+            }
+            c.arg("--nup").arg(nup);
+        }
+        "dump" => {
+            let dump = expand(&config.dump);
+            if config.dump.trim().is_empty() || !dump.is_dir() {
+                return Err("dump");
+            }
+            c.arg("--dump").arg(dump);
+            if !config.romfs.trim().is_empty() {
+                c.arg("--romfs").arg(expand(&config.romfs));
+            }
+        }
+        _ => {}
+    }
+    for (flag, value) in [("--ryubing", &config.ryubing), ("--nxrecomp", &config.nxrecomp)] {
+        if !value.trim().is_empty() {
+            c.arg(flag).arg(expand(value));
+        }
+    }
+    if config.jobs > 0 {
+        c.arg("--jobs").arg(config.jobs.to_string());
+    }
+    Ok(c)
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Line<'a> {
+    Progress(u32, u32),
+    Step(&'a str),
+    Text,
+}
+
+pub fn parse(line: &str) -> Line<'_> {
+    if let Some(rest) = line.strip_prefix("@progress setup ") {
+        let mut it = rest.split_whitespace().map(str::parse::<u32>);
+        if let (Some(Ok(done)), Some(Ok(total))) = (it.next(), it.next()) {
+            return Line::Progress(done, total);
+        }
+    }
+    // "[12:00:00] @step build"
+    if let Some((_, name)) = line.split_once("@step ") {
+        return Line::Step(name.trim());
+    }
+    Line::Text
+}
+
+fn status(install: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(install.join("setup/status.json")).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// The running step's detail line ("[12/40] building ..."), empty when there is none.
+pub fn detail(install: &Path) -> String {
+    status(install)["progress"]["detail"].as_str().unwrap_or_default().to_string()
+}
+
+/// What the failed step said about itself, empty when none did.
+pub fn failure(install: &Path) -> String {
+    let status = status(install);
+    let steps = status["steps"].as_array().into_iter().flatten();
+    steps.filter(|s| s["state"] == "failed").filter_map(|s| s["note"].as_str()).collect::<Vec<_>>().join("; ")
+}
+
+/// How far into the step a "[70/136] Building ..." detail is, 0 when it does not say.
+pub fn fraction(detail: &str) -> f32 {
+    let counts = detail.strip_prefix('[').and_then(|d| d.split_once(']')).and_then(|(n, _)| n.split_once('/'));
+    match counts.map(|(a, b)| (a.trim().parse::<f32>(), b.trim().parse::<f32>())) {
+        Some((Ok(a), Ok(b))) if b > 0.0 => (a / b).clamp(0.0, 1.0),
+        _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ini::Ini;
+
+    #[test]
+    fn engine_lines() {
+        assert_eq!(parse("@progress setup 2 5"), Line::Progress(2, 5));
+        assert_eq!(parse("[10:00:00] @step shaders"), Line::Step("shaders"));
+        assert_eq!(parse("==> lift main"), Line::Text);
+    }
+
+    #[test]
+    fn failed_step_note() {
+        let dir = std::env::temp_dir().join(format!("xc2-launcher-status-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("setup")).unwrap();
+        let status = r#"{"steps":[{"name":"build","state":"done","note":""},{"name":"translator","state":"failed","note":"no sources"}]}"#;
+        std::fs::write(dir.join("setup/status.json"), status).unwrap();
+        assert_eq!(failure(&dir), "no sources");
+        assert_eq!(failure(&dir.join("nowhere")), "");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn detail_counts() {
+        assert_eq!(fraction("[34/136] Building CXX object a.o"), 0.25);
+        assert_eq!(fraction("prefill: 3 block(s) collected"), 0.0);
+        assert_eq!(fraction("[x/0]"), 0.0);
+    }
+
+    #[test]
+    fn arguments() {
+        let mut config = Config::from_ini(&Ini::parse(""));
+        config.install = "/i".into();
+        config.source = "dump".into();
+        config.dump = "/".into();
+        config.jobs = 3;
+        let c = command(Path::new("/r"), &config, false).unwrap();
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["-u", "/r/tools/linux/setup.py", "--install", "/i", "--dump", "/", "--jobs", "3"]);
+        config.source = "nup".into();
+        assert_eq!(command(Path::new("/r"), &config, false).err(), Some("nup"));
+    }
+}

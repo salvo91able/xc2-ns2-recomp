@@ -29,6 +29,10 @@ import build_game  # noqa: E402
 import fetch_nxrecomp  # noqa: E402
 import xc2_setup   # noqa: E402
 
+# the engine's names are those of a Windows build
+xc2_setup.EXE_NAME = 'xc2_boot'
+xc2_setup.HARNESS_NAME = 'spirv_harness'
+
 SHADERS = REPO / 'third_party' / 'fefw-recomp' / 'tools' / 'shaders'
 FONTS = REPO / 'third_party' / 'fefw-recomp' / 'runtime' / 'assets' / 'fonts'
 MODULES = [name for name, _ in build_game.MODULES]

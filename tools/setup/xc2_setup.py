@@ -35,8 +35,8 @@ from pathlib import Path
 MODULES = ["main", "sdk", "subsdk0", "subsdk1", "subsdk2", "subsdk3", "rtld"]
 STATE_FILE = "status.json"
 # The names the build writes: tools/linux/setup.py reuses the shader and prefill steps below on Linux.
-EXE_NAME = "xc2_boot.exe" if os.name == "nt" else "xc2_boot"
-HARNESS_NAME = "spirv_harness.exe" if os.name == "nt" else "spirv_harness"
+EXE_NAME = "xc2_boot.exe"
+HARNESS_NAME = "spirv_harness.exe"
 LOG_FILE = "setup.log"
 
 

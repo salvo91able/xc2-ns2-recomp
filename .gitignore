@@ -56,3 +56,6 @@ __pycache__/
 
 # ---- Linux: the shader translator tools/linux/setup.py publishes ----
 /tools/spirv_harness/
+
+# ---- Linux: the native launcher ----
+/launcher/native/target/

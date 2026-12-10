@@ -1,0 +1,20 @@
+[package]
+name = "xc2-launcher"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Native Linux launcher for the XC2 NS2 recompilation (egui, no webview)"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+egui-file-dialog = "0.17"
+libc = "0.2"
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# not part of the Tauri workspace next door
+[workspace]
