@@ -38,7 +38,7 @@ printf 'not an archive' >"$work/dump/romfs/bf2.ard"
 rc=0
 python3 "$root/tools/linux/setup.py" --install "$work/install" --dump "$work/dump" >"$work/setup.log" 2>&1 || rc=$?
 tail -n 25 "$work/setup.log"
-python3 - "$work/install/setup/status.json" <<'EOF'
+if ! python3 - "$work/install/setup/status.json" <<'EOF'
 import json, sys
 steps = {s['name']: s['state'] for s in json.load(open(sys.argv[1]))['steps']}
 print(steps)
@@ -46,5 +46,10 @@ wrong = [name for name in ('ingest', 'build', 'translator', 'settings') if steps
 if wrong:
     sys.exit('these steps did not finish: ' + ', '.join(wrong))
 EOF
+then
+    echo "== the first errors of setup.log"
+    grep -n -A3 -E 'error:|Error |FAILED:|undefined reference|ld: ' "$work/install/setup/setup.log" | cut -c1-280 | head -40
+    exit 1
+fi
 test -x "$work/install/xc2_boot"
 echo "== passed (the shader step cannot pass without game data: setup ended with $rc)"
