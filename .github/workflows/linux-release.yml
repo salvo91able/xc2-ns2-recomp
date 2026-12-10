@@ -4,7 +4,7 @@ name: linux release
 # the package to it.
 on:
   push:
-    branches: [main, linux-sdk]
+    branches: [main]
     paths:
       - .github/workflows/linux-release.yml
       - launcher/native/**
