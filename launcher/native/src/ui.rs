@@ -267,8 +267,8 @@ impl App {
             message = format!("{}: {why}", l.t("Installazione non riuscita", "The installation failed"));
             if view.step == "translator" {
                 message.push_str(l.t(
-                    "\nSe l'hai già scaricato: Avanzate → Archivio Ryubing.",
-                    "\nIf you already downloaded it: Advanced → Ryubing archive.",
+                    "\nSe l'hai già scaricato: Avanzate > Archivio Ryubing.",
+                    "\nIf you already downloaded it: Advanced > Ryubing archive.",
                 ));
             }
         }
@@ -367,7 +367,7 @@ impl App {
                     }
                     if !built {
                         ui.add_space(8.0);
-                        if ui.link(l.t("Prima installa il gioco →", "Install the game first →")).clicked() {
+                        if ui.link(l.t("Prima installa il gioco >", "Install the game first >")).clicked() {
                             self.open_tab(Tab::Install);
                         }
                     }
