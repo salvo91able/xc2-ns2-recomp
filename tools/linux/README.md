@@ -6,6 +6,13 @@ repository; you need your own copy (the 3.0.1 `.nup`, or its extracted `exefs/` 
 **State: experimental.** The runtime test suite, the lifter, the build and the install steps run on Linux; booting
 the retail game and the shader pipeline still need testing by someone with a dump (see "What is untested").
 
+## Download
+
+The `linux-v*` [releases of this fork](https://github.com/salvo91able/xc2-ns2-recomp/releases) are ready packages: the
+launcher and the shader translator already built, and every source the game build needs, so the install downloads
+nothing. Extract one, run `./xc2-launcher`, press "Install system packages", choose your dump and press "Install /
+update". The game itself is compiled on your computer. The sections below are for working from a clone.
+
 ## Requirements
 
 x86-64, a Vulkan 1.3 GPU with its driver, 16 GB of RAM, about 60 GB of free disk.
@@ -13,11 +20,11 @@ x86-64, a Vulkan 1.3 GPU with its driver, 16 GB of RAM, about 60 GB of free disk
 Arch:
 
 ```sh
-sudo pacman -S --needed base-devel git clang cmake ninja pkgconf patch python python-capstone python-lz4 \
-    python-zstandard dotnet-sdk ffmpeg dav1d libvpx libvorbis vulkan-icd-loader rust
+sudo pacman -S --needed $(grep -v '^#' tools/linux/arch-packages.txt) dotnet-sdk rust
 ```
 
-The shader translator needs the .NET 10 SDK. SDL3 and the other C++ dependencies are fetched by CMake.
+The shader translator needs the .NET 10 SDK, the launcher needs Rust; a release package needs neither. SDL3 and the
+other C++ dependencies are fetched by CMake.
 
 ## With the launcher
 
@@ -57,6 +64,9 @@ CMake's FetchContent need the network too, and the build clones astc-encoder 5.7
 ## Pieces
 
 - `setup.py`: the whole install. The shader and prefill steps are those of `tools/setup/xc2_setup.py`.
+- `package_release.py`, `test_package.sh`, `ci_step.sh`: build and try the release package
+  (`.github/workflows/linux-release.yml`).
+- `arch-packages.txt`: the Arch packages, one list for the launcher, the messages and the release test.
 - `build_game.py`: lifts the seven modules and builds `xc2_boot` with the CMake project in `xc2/linux`.
 - `fetch_nxrecomp.py`: the lifter alone.
 - `make_fake_exefs.py`: seven tiny made-up modules, to test the lift, link and load chain without game data.

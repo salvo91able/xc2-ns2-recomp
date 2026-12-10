@@ -1,0 +1,90 @@
+name: linux release
+
+# Builds the Linux package and tries it on Arch Linux. A tag linux-v* also uploads it to the release of that name.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/linux-release.yml
+      - launcher/native/**
+      - tools/linux/**
+      - tools/setup/**
+    tags: ['linux-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04   # an old enough glibc for the launcher to run elsewhere too
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Launcher
+        run: >
+          bash tools/linux/ci_step.sh launcher sh -c
+          'cargo test --release --locked --manifest-path launcher/native/Cargo.toml &&
+          cargo build --release --locked --manifest-path launcher/native/Cargo.toml'
+      - name: Shader translator
+        run: bash tools/linux/ci_step.sh translator python3 tools/linux/package_release.py --translator
+      - name: Package
+        run: |
+          version=dev
+          case "$GITHUB_REF" in refs/tags/linux-v*) version=${GITHUB_REF_NAME#linux-v} ;; esac
+          bash tools/linux/ci_step.sh package python3 tools/linux/package_release.py --version "$version" --out "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-package
+          path: ${{ runner.temp }}/dist
+          compression-level: 0
+
+  arch-test:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-package
+          path: dist
+      - name: Arch image with the packages the launcher installs
+        run: |
+          mkdir -p image
+          cp tools/linux/arch-packages.txt image/
+          cat > image/Dockerfile <<'DOCKERFILE'
+          FROM archlinux:latest
+          COPY arch-packages.txt /tmp/
+          RUN pacman -Syu --noconfirm $(grep -v '^#' /tmp/arch-packages.txt) xorg-server-xvfb xorg-xauth
+          DOCKERFILE
+          bash tools/linux/ci_step.sh image docker build -t xc2-arch image
+      - name: Try the package, without network
+        run: >
+          bash tools/linux/ci_step.sh arch-test
+          docker run --rm --network none -v "$PWD:/repo:ro" xc2-arch
+          sh -c 'sh /repo/tools/linux/test_package.sh /repo/dist/*.tar.gz'
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/linux-v')
+    needs: [package, arch-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-package
+          path: dist
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --notes ""
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256 --repo "$GITHUB_REPOSITORY" --clobber

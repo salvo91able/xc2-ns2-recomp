@@ -1,0 +1,35 @@
+# What the setup and the launcher need on Arch Linux, one package a line. Read by the launcher's
+# "install system packages" button, by setup.py's message and by the release test (tools/linux/test_package.sh).
+base-devel
+git
+clang
+cmake
+ninja
+pkgconf
+patch
+python
+python-capstone
+python-lz4
+python-zstandard
+ffmpeg
+dav1d
+libvpx
+libvorbis
+vulkan-icd-loader
+mesa
+libdrm
+libx11
+libxext
+libxrandr
+libxcursor
+libxi
+libxfixes
+libxss
+libxtst
+libxkbcommon
+libxkbcommon-x11
+wayland
+wayland-protocols
+libpulse
+alsa-lib
+libpipewire

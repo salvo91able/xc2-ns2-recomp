@@ -45,6 +45,29 @@ pub fn command(repo: &Path, config: &Config, check_only: bool) -> Result<Command
     Ok(c)
 }
 
+/// The Arch packages the project lists. A source checkout also builds the shader translator, so it needs .NET.
+pub fn packages(repo: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(repo.join("tools/linux/arch-packages.txt")).unwrap_or_default();
+    let mut list: Vec<String> =
+        text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
+    if !list.is_empty() && !repo.join("tools/spirv_harness/PREBUILT").is_file() {
+        list.push("dotnet-sdk".into());
+    }
+    list
+}
+
+/// pacman through polkit, which asks for the password in its own window.
+pub fn packages_command(packages: &[String]) -> Command {
+    let mut c = Command::new("pkexec");
+    c.args(["pacman", "-S", "--needed", "--noconfirm"]).args(packages);
+    c
+}
+
+/// The same installation as one line for a terminal, for systems without a polkit agent.
+pub fn packages_line(packages: &[String]) -> String {
+    format!("sudo pacman -S --needed {}", packages.join(" "))
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Line<'a> {
     Progress(u32, u32),
@@ -120,6 +143,20 @@ mod tests {
         assert_eq!(fraction("[34/136] Building CXX object a.o"), 0.25);
         assert_eq!(fraction("prefill: 3 block(s) collected"), 0.0);
         assert_eq!(fraction("[x/0]"), 0.0);
+    }
+
+    #[test]
+    fn package_list() {
+        let repo = std::env::temp_dir().join(format!("xc2-launcher-packages-{}", std::process::id()));
+        std::fs::create_dir_all(repo.join("tools/linux")).unwrap();
+        std::fs::write(repo.join("tools/linux/arch-packages.txt"), "# comment\nclang\n\n ninja \n").unwrap();
+        assert_eq!(packages(&repo), ["clang", "ninja", "dotnet-sdk"]);
+        std::fs::create_dir_all(repo.join("tools/spirv_harness")).unwrap();
+        std::fs::write(repo.join("tools/spirv_harness/PREBUILT"), "").unwrap();
+        assert_eq!(packages(&repo), ["clang", "ninja"]);
+        assert_eq!(packages_line(&packages(&repo)), "sudo pacman -S --needed clang ninja");
+        assert!(packages(Path::new("/nowhere")).is_empty());
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]

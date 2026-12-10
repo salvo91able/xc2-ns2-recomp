@@ -81,11 +81,19 @@ impl Picker {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    Check,
+    Install,
+    /// the system packages, through pacman
+    Packages,
+}
+
 struct SetupRun {
     lines: Receiver<String>,
     done: Receiver<std::io::Result<ExitStatus>>,
     stopper: Stopper,
-    check: bool,
+    job: Job,
 }
 
 #[derive(Default)]
@@ -98,6 +106,8 @@ struct SetupView {
     detail_read: Option<Instant>,
     /// (ok, message) of the last run
     result: Option<(bool, String)>,
+    /// the command to type, when the packages could not be installed from here
+    manual: Option<String>,
 }
 
 struct PlayRun {
@@ -125,6 +135,8 @@ pub struct App {
     page: settings::Page,
     page_error: Option<String>,
     log: LogView,
+    has_pacman: bool,
+    menu: Option<(bool, String)>,
 }
 
 impl App {
@@ -151,6 +163,8 @@ impl App {
             page,
             page_error: None,
             log: LogView::default(),
+            has_pacman: Path::new("/usr/bin/pacman").is_file(),
+            menu: None,
         }
     }
 
@@ -193,7 +207,7 @@ impl App {
             self.setup.result = Some((false, message.into()));
             return;
         };
-        let mut command = match setup::command(&repo, &self.config, check) {
+        let command = match setup::command(&repo, &self.config, check) {
             Ok(c) => c,
             Err(what) => {
                 let message = if what == "nup" {
@@ -205,9 +219,25 @@ impl App {
                 return;
             }
         };
+        // a build must not outlive the launcher
+        self.run(ctx, command, Stopper::tied(), if check { Job::Check } else { Job::Install });
+    }
+
+    fn start_packages(&mut self, ctx: &egui::Context) {
+        let packages = self.repo.as_deref().map(setup::packages).unwrap_or_default();
+        if packages.is_empty() {
+            let l = self.lang();
+            let message = l.t("Non trovo la cartella del progetto: indicala in Avanzate.", "Cannot find the project folder: set it under Advanced.");
+            self.setup.result = Some((false, message.into()));
+            return;
+        }
+        // never tied: pacman must not be interrupted halfway
+        self.run(ctx, setup::packages_command(&packages), Stopper::default(), Job::Packages);
+    }
+
+    fn run(&mut self, ctx: &egui::Context, mut command: Command, stopper: Stopper, job: Job) {
         let (line_tx, lines) = channel();
         let (done_tx, done) = channel();
-        let stopper = Stopper::tied();
         let (thread_stopper, wake) = (stopper.clone(), ctx.clone());
         std::thread::spawn(move || {
             let repaint = wake.clone();
@@ -215,7 +245,7 @@ impl App {
             let _ = done_tx.send(status);
             wake.request_repaint();
         });
-        self.setup = SetupView { run: Some(SetupRun { lines, done, stopper, check }), ..SetupView::default() };
+        self.setup = SetupView { run: Some(SetupRun { lines, done, stopper, job }), ..SetupView::default() };
     }
 
     fn poll_setup(&mut self, ctx: &egui::Context) {
@@ -225,7 +255,8 @@ impl App {
         let Some(run) = &view.run else { return };
         // done first: the lines of a finished run are all in the channel already
         let done = run.done.try_recv().ok();
-        let check = run.check;
+        let job = run.job;
+        let check = job == Job::Check;
         let stopped = run.stopper.asked();
         for line in run.lines.try_iter() {
             match setup::parse(&line) {
@@ -244,7 +275,7 @@ impl App {
             }
             view.log.push_back(line);
         }
-        if !check && view.detail_read.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+        if job == Job::Install && view.detail_read.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
             view.detail = setup::detail(&install);
             view.detail_read = Some(Instant::now());
         }
@@ -253,12 +284,29 @@ impl App {
             return;
         };
         let ok = matches!(&status, Ok(s) if s.success());
+        if job == Job::Packages {
+            let message = if ok {
+                l.t("Pacchetti installati: ora premi Installa.", "Packages installed: now press Install.")
+            } else {
+                view.manual = self.repo.as_deref().map(|repo| setup::packages_line(&setup::packages(repo)));
+                l.t(
+                    "Non sono riuscito a installarli da qui. Esegui questo comando in un terminale (se pacman non trova un file, prima: sudo pacman -Syu).",
+                    "They could not be installed from here. Run this command in a terminal (if pacman cannot find a file, first: sudo pacman -Syu).",
+                )
+            };
+            view.result = Some((ok, message.into()));
+            view.run = None;
+            return;
+        }
         // the engine's own words about the step that failed (status.json is only this run's: setup.py rewrites it)
         let why = if ok || check || stopped { String::new() } else { setup::failure(&install) };
         let mut message = match status {
             _ if stopped => l.t("Interrotto.", "Stopped.").to_string(),
             Ok(s) if s.success() && check => l.t("Ci sono tutti gli strumenti.", "All the tools are there.").to_string(),
             Ok(s) if s.success() => l.t("Installazione completata: puoi giocare.", "Installed: you can play.").to_string(),
+            Ok(_) if check && self.has_pacman => l
+                .t("Manca qualcosa (vedi sotto): premi Installa pacchetti di sistema.", "Something is missing (see below): press Install system packages.")
+                .to_string(),
             Ok(_) if check => l.t("Manca qualcosa: vedi sotto.", "Something is missing: see below.").to_string(),
             Ok(_) => l.t("Installazione non riuscita: vedi le ultime righe.", "The installation failed: see the last lines.").to_string(),
             Err(e) => format!("python3: {e}"),
@@ -393,6 +441,16 @@ impl App {
                 .hint_text("SDL_VIDEODRIVER=x11 gamemoderun mangohud %command%")
                 .desired_width(f32::INFINITY),
         );
+        ui.add_space(6.0);
+        if ui.button(l.t("Aggiungi al menu delle applicazioni", "Add to the applications menu")).clicked() {
+            self.menu = Some(match crate::install_desktop() {
+                Ok(file) => (true, format!("{} {}", l.t("Voce creata:", "Entry created:"), file.display())),
+                Err(e) => (false, e.to_string()),
+            });
+        }
+        if let Some((ok, message)) = &self.menu {
+            ui.colored_label(if *ok { GOOD } else { BAD }, message);
+        }
         if let Some(outcome) = self.outcome.clone() {
             ui.add_space(12.0);
             self.outcome_box(ui, l, &outcome);
@@ -479,6 +537,12 @@ impl App {
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
+            if self.has_pacman {
+                let button = egui::Button::new(l.t("Installa pacchetti di sistema", "Install system packages"));
+                if ui.add_enabled(!busy, button).clicked() {
+                    self.start_packages(ui.ctx());
+                }
+            }
             if ui.add_enabled(!busy, egui::Button::new(l.t("Controlla requisiti", "Check requirements"))).clicked() {
                 self.start_setup(ui.ctx(), true);
             }
@@ -487,7 +551,8 @@ impl App {
                 self.start_setup(ui.ctx(), false);
             }
             if let Some(run) = &self.setup.run {
-                if ui.button(l.t("Annulla", "Cancel")).clicked() {
+                // no way out of a pacman transaction
+                if run.job != Job::Packages && ui.button(l.t("Annulla", "Cancel")).clicked() {
                     run.stopper.stop();
                 }
                 ui.spinner();
@@ -518,6 +583,14 @@ impl App {
         }
         if let Some((ok, message)) = &view.result {
             ui.colored_label(if *ok { GOOD } else { BAD }, message);
+        }
+        if let Some(line) = &view.manual {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(l.t("Copia", "Copy")).clicked() {
+                    ui.ctx().copy_text(line.clone());
+                }
+                ui.label(RichText::new(line).monospace().small());
+            });
         }
         if !view.log.is_empty() {
             ui.separator();
@@ -755,7 +828,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.persist();
         // a build without a window to report to is stopped; a running game is the player's and keeps going
-        if let Some(run) = &self.setup.run {
+        if let Some(run) = self.setup.run.as_ref().filter(|r| r.job != Job::Packages) {
             run.stopper.kill();
         }
     }

@@ -27,6 +27,8 @@ MODULES = (('rtld', 0x7700000000), ('main', 0x7100000000), ('subsdk0', 0x7600000
            ('subsdk2', 0x7680000000), ('subsdk3', 0x76C0000000), ('sdk', 0x7500000000))
 # main's build id in the retail 3.0.1 ExeFS the hook sites were written for.
 MAIN_BUILD_ID = '8BEF68ED1EEBC24BF7278040E63B83F6E417E2E2'
+# the CMake FetchContent names a release package ships sources for, in third_party/deps/<name>
+BUNDLED_DEPS = ('sdl3', 'vulkan_headers', 'volk', 'vma', 'imgui', 'zstd')
 
 
 def die(message):
@@ -121,12 +123,33 @@ def fetch_astcenc():
     partial.rename(dest)
 
 
+def bundled_sources():
+    """-DFETCHCONTENT_SOURCE_DIR_<NAME> for each source tree in third_party/deps, so that CMake downloads nothing."""
+    root = REPO / 'third_party' / 'deps'
+    return [f'-DFETCHCONTENT_SOURCE_DIR_{name.upper()}={root / name}' for name in BUNDLED_DEPS if (root / name).is_dir()]
+
+
+def drop_stale_cache(build_dir):
+    """CMake refuses a build folder configured from another copy of the project (an older release): start it again."""
+    cache = build_dir / 'CMakeCache.txt'
+    if not cache.is_file():
+        return
+    for line in cache.read_text(encoding='utf-8', errors='replace').splitlines():
+        if line.startswith('CMAKE_HOME_DIRECTORY'):
+            if Path(line.split('=', 1)[1]).resolve() != (REPO / 'xc2' / 'linux').resolve():
+                stage('the build folder belongs to another copy of the project: starting it again')
+                shutil.rmtree(build_dir)
+            return
+
+
 def build(args, lift_dir, build_dir):
     fetch_astcenc()
+    drop_stale_cache(build_dir)
     stage('configure')
     command = ['cmake', '-S', str(REPO / 'xc2' / 'linux'), '-B', str(build_dir), '-G', 'Ninja',
                '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=clang', '-DCMAKE_CXX_COMPILER=clang++',
-               f'-DXC2_LIFT_DIR={lift_dir}', f'-DXC2_CPU={args.cpu}'] + shlex.split(os.environ.get('XC2_CMAKE_ARGS', '')) + args.cmake
+               f'-DXC2_LIFT_DIR={lift_dir}', f'-DXC2_CPU={args.cpu}']
+    command += bundled_sources() + shlex.split(os.environ.get('XC2_CMAKE_ARGS', '')) + args.cmake
     if subprocess.run(command).returncode:
         die('cmake could not configure the project')
     stage('compile and link')

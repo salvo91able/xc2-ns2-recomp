@@ -36,6 +36,18 @@ xc2_setup.HARNESS_NAME = 'spirv_harness'
 SHADERS = REPO / 'third_party' / 'fefw-recomp' / 'tools' / 'shaders'
 FONTS = REPO / 'third_party' / 'fefw-recomp' / 'runtime' / 'assets' / 'fonts'
 MODULES = [name for name, _ in build_game.MODULES]
+HARNESS_DIR = REPO / 'tools' / 'spirv_harness'
+PACKAGES = HERE / 'arch-packages.txt'
+
+
+def prebuilt_harness():
+    """True in a release package: it carries the shader translator already built, and marked so."""
+    return (HARNESS_DIR / 'PREBUILT').is_file() and (HARNESS_DIR / xc2_setup.HARNESS_NAME).is_file()
+
+
+def arch_packages():
+    lines = (line.strip() for line in PACKAGES.read_text(encoding='utf-8').splitlines())
+    return [line for line in lines if line and not line.startswith('#')]
 
 
 def default_install():
@@ -43,7 +55,11 @@ def default_install():
 
 
 def check_requirements():
-    missing = [t for t in ('clang', 'clang++', 'cmake', 'ninja', 'git', 'dotnet', 'patch', 'pkg-config') if not shutil.which(t)]
+    prebuilt = prebuilt_harness()
+    needed = ['clang', 'clang++', 'cmake', 'ninja', 'git', 'pkg-config']
+    if not prebuilt:
+        needed += ['dotnet', 'patch']
+    missing = [t for t in needed if not shutil.which(t)]
     modules = [m for m in ('capstone', 'lz4', 'zstandard') if importlib.util.find_spec(m) is None]
     libs = []
     if shutil.which('pkg-config'):
@@ -51,7 +67,7 @@ def check_requirements():
             if subprocess.run(['pkg-config', '--exists', name]).returncode:
                 libs.append(name)
     sdks = ''
-    if shutil.which('dotnet'):
+    if not prebuilt and shutil.which('dotnet'):
         sdks = subprocess.run(['dotnet', '--list-sdks'], capture_output=True, text=True).stdout
     lines = []
     if missing:
@@ -60,11 +76,11 @@ def check_requirements():
         lines.append('missing Python modules: ' + ', '.join(modules))
     if libs:
         lines.append('missing libraries (pkg-config): ' + ', '.join(libs))
-    if shutil.which('dotnet') and not any(line.startswith(('10.', '11.')) for line in sdks.splitlines()):
+    if not prebuilt and shutil.which('dotnet') and not any(line.startswith(('10.', '11.')) for line in sdks.splitlines()):
         lines.append('the shader translator needs the .NET 10 SDK')
     if lines:
-        lines.append('Arch: sudo pacman -S --needed base-devel git clang cmake ninja python-capstone python-lz4 '
-                     'python-zstandard dotnet-sdk ffmpeg dav1d libvpx libvorbis')
+        packages = arch_packages() + ([] if prebuilt else ['dotnet-sdk'])
+        lines.append('Arch: sudo pacman -S --needed ' + ' '.join(packages))
         build_game.die('\n  '.join(lines))
 
 
@@ -150,12 +166,13 @@ def stage_ryujinx(r, args):
 
 def harness(r, args):
     started = r.step('translator')
+    if prebuilt_harness():
+        return r.end_step('translator', started, True, 'shipped with this package')
     if not stage_ryujinx(r, args):
         return r.end_step('translator', started, False,
                           'the Ryujinx sources could not be fetched: download the archive named in '
                           'tools/setup/deps.lock.json (ryubing) and pass it with --ryubing')
-    out = REPO / 'tools' / 'spirv_harness'
-    if r.run(['dotnet', 'publish', SHADERS / 'harness' / 'SpirvHarness.csproj', '-c', 'Release', '-o', out], cwd=REPO,
+    if r.run(['dotnet', 'publish', SHADERS / 'harness' / 'SpirvHarness.csproj', '-c', 'Release', '-o', HARNESS_DIR], cwd=REPO,
              on_line=lambda line: r.note_progress(line.strip()[:140])):
         return r.end_step('translator', started, False, f'the shader translator did not build, see {r.log_path}')
     return r.end_step('translator', started, True)
