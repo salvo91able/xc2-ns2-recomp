@@ -207,7 +207,7 @@ pub fn fill_command(repo: &Path, install: &Path) -> Option<Command> {
     if !harness.is_file() || !has_missing_blocks(&missing) {
         return None;
     }
-    let mut c = Command::new("python3");
+    let mut c = crate::config::python(repo);
     c.arg(tool)
         .arg("--blocks")
         .arg(missing)

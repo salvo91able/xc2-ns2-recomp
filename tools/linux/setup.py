@@ -56,6 +56,13 @@ def default_install():
 
 def check_requirements():
     prebuilt = prebuilt_harness()
+    if build_game.sdk_dir():
+        # a release package brings everything it needs with it, its own Python included
+        modules = [m for m in ('capstone', 'lz4', 'zstandard', 'ziglang') if importlib.util.find_spec(m) is None]
+        if modules or not prebuilt:
+            build_game.die('this package is incomplete (' + ', '.join(modules or ['shader translator']) +
+                           ' missing): extract it again and start ./xc2-launcher from its folder')
+        return
     needed = ['clang', 'clang++', 'cmake', 'ninja', 'git', 'pkg-config']
     if not prebuilt:
         needed += ['dotnet', 'patch']
@@ -123,6 +130,8 @@ def build(r, args, install):
     exe = install / xc2_setup.EXE_NAME
     shutil.copy2(install / 'work' / 'build' / 'xc2_boot', exe.with_suffix('.new'))
     os.replace(exe.with_suffix('.new'), exe)
+    for shared in (install / 'work' / 'build').glob('*.so*'):   # the libraries a package's build puts beside it
+        shutil.copy2(shared, install / shared.name)
     return r.end_step('build', started, True)
 
 

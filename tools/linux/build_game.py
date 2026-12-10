@@ -5,16 +5,20 @@ link one executable (xc2/linux/CMakeLists.txt).
 
     python3 tools/linux/build_game.py --exefs /path/to/exefs [--out DIR] [--jobs N]
 
-Needs clang, cmake, ninja and the Python packages capstone and lz4, plus nxrecomp in third_party/nxrecomp.
+A source checkout needs clang, cmake, ninja and the Python packages capstone and lz4, plus nxrecomp in
+third_party/nxrecomp. A release package has an SDK in sdk/ (tools/linux/sdk.py): the runtime already compiled, so only
+the lifted code is compiled here, with the zig of the package's own Python, and nothing has to be installed.
 """
 import argparse
 import hashlib
 import importlib.util
+import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -55,13 +59,21 @@ def digest(paths):
     return h.hexdigest()
 
 
+def sdk_dir():
+    """The folder of the precompiled runtime (a release package), or None in a source checkout."""
+    path = Path(os.environ.get('XC2_SDK') or REPO / 'sdk')
+    return path.resolve() if (path / 'recipe.json').is_file() else None
+
+
 def check_requirements(args):
-    for tool in ('clang', 'clang++', 'cmake', 'ninja'):
-        if not shutil.which(tool):
-            die(f'{tool} is not installed')
-    for module in ('capstone', 'lz4'):
+    sdk = sdk_dir()
+    if not sdk:
+        for tool in ('clang', 'clang++', 'cmake', 'ninja'):
+            if not shutil.which(tool):
+                die(f'{tool} is not installed')
+    for module in ('capstone', 'lz4') + (('ziglang',) if sdk else ()):
         if importlib.util.find_spec(module) is None:
-            die(f'the Python package "{module}" is missing (Arch: python-{module})')
+            die(f'the Python package "{module}" is missing' + ('' if sdk else f' (Arch: python-{module})'))
     if not (NX / 'nxrecomp' / '__main__.py').is_file():
         die(f'nxrecomp is not in {NX.parent}: run tools/linux/fetch_nxrecomp.py')
     for name, _ in MODULES:
@@ -160,6 +172,85 @@ def build(args, lift_dir, build_dir):
         die('the build failed')
 
 
+def zig(*arguments):
+    return [sys.executable, '-m', 'ziglang', *arguments]
+
+
+def expand(argument, places):
+    for key, value in places.items():
+        argument = argument.replace('{' + key + '}', str(value))
+    return argument
+
+
+def compile_units(jobs, units, env):
+    """Run the compilations of units (name, command, object, key); stop at the first one that fails."""
+    def compile_one(unit):
+        name, command, obj, key = unit
+        partial = obj.with_name(obj.name + '.part')
+        done = subprocess.run(command + ['-o', str(partial)], env=env, capture_output=True, text=True, errors='replace')
+        if done.returncode == 0:
+            os.replace(partial, obj)
+            obj.with_suffix('.key').write_text(key)
+        return name, done
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(compile_one, unit) for unit in units]
+        for number, future in enumerate(as_completed(futures), 1):
+            name, done = future.result()
+            if done.returncode:
+                pool.shutdown(cancel_futures=True)
+                print((done.stdout + done.stderr)[-6000:], flush=True)
+                die(f'{name} did not compile')
+            print(f'[{number}/{len(units)}] {name}', flush=True)
+
+
+def build_with_sdk(args, sdk, lift_dir, build_dir):
+    """Compile the lifted modules and link them with the precompiled runtime, as sdk/recipe.json says."""
+    recipe = json.loads((sdk / 'recipe.json').read_text(encoding='utf-8'))
+    version = subprocess.run(zig('version'), capture_output=True, text=True).stdout.strip()
+    if version != recipe['zig']:
+        die(f'this package is made for zig {recipe["zig"]}, its Python has {version or "none"}')
+    cache = str(args.out / 'zig-cache')
+    env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=cache, ZIG_LOCAL_CACHE_DIR=cache)
+    places = {'repo': REPO, 'sdk': sdk, 'lift': build_dir, 'out': build_dir / 'xc2_boot'}
+    flags = [expand(a, places) for a in recipe['lift_flags']] + (['-mfma'] if args.cpu == 'fma' else [])
+    includes = [f'-I{REPO / folder}' for folder in recipe['includes']]
+    compiler = zig('c++', '-target', recipe['target'], '-g0')
+
+    units, libraries = [], {}
+    for module, _ in MODULES:
+        sources = sorted((lift_dir / module).glob('*.cpp'))
+        if not sources:
+            die(f'no lifted sources in {lift_dir / module}')
+        objects = build_dir / 'obj' / module
+        objects.mkdir(parents=True, exist_ok=True)
+        common = [recipe['zig'], recipe['target'], flags, digest((lift_dir / module).glob('*.h'))]
+        for source in sources:
+            obj = objects / (source.stem + '.o')
+            libraries.setdefault(module, []).append(obj)
+            key = hashlib.sha256(json.dumps(common + [digest([source])]).encode()).hexdigest()
+            stamp = obj.with_suffix('.key')
+            if obj.is_file() and stamp.is_file() and stamp.read_text() == key:
+                continue
+            command = compiler + flags + includes + [f'-I{lift_dir / module}', '-c', str(source)]
+            units.append((f'{module}/{source.name}', command, obj, key))
+    total = sum(len(v) for v in libraries.values())
+    stage(f'compile {len(units)} of {total} files with {args.jobs} jobs')
+    compile_units(args.jobs, units, env)
+
+    stage('link (the first time, the C++ library is built too: a minute or two)')
+    for module, objects in libraries.items():
+        library = build_dir / f'libxc2_lift_{module}.a'
+        library.unlink(missing_ok=True)
+        if subprocess.run(zig('ar', 'rcs', str(library), *map(str, objects)), env=env).returncode:
+            die(f'the library of {module} could not be made')
+    command = zig('c++', '-target', recipe['target']) + [expand(a, places) for a in recipe['link']]
+    if subprocess.run(command, env=env).returncode:
+        die('the link failed')
+    for shared in (sdk / 'so').glob('*.so*'):
+        shutil.copy2(shared, build_dir / shared.name)
+
+
 def host_cpu():
     try:
         flags = next(l for l in open('/proc/cpuinfo') if l.startswith('flags')).split()
@@ -196,7 +287,12 @@ def main():
     lift(args, lift_dir)
     if args.skip_build:
         return
-    build(args, lift_dir, build_dir)
+    sdk = sdk_dir()
+    if sdk:
+        build_dir.mkdir(parents=True, exist_ok=True)
+        build_with_sdk(args, sdk, lift_dir, build_dir)
+    else:
+        build(args, lift_dir, build_dir)
     stage(f'done: {build_dir / "xc2_boot"}')
 
 

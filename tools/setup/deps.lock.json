@@ -89,6 +89,15 @@
       "dest": "third_party/fefw-recomp/tools/shaders/third_party/ryubing"
     },
     {
+      "name": "ffmpeg",
+      "kind": "git",
+      "url": "https://github.com/FFmpeg/FFmpeg.git",
+      "ref": "n8.0.4",
+      "commit": "254f19d922331abe208bd4f0b7df0fb0d493fd4a",
+      "license": "LGPL-2.1-or-later",
+      "used_by": "tools/linux/sdk.py (the Linux release package: a static build with only the AV1, VP9 and VP8 decoders)"
+    },
+    {
       "name": "nxrecomp",
       "kind": "archive",
       "url": "https://github.com/weile10000/xc2-ns2-recomp/releases/download/v0.1.0/nxrecomp-e7a5a54-xc2.tar.gz",

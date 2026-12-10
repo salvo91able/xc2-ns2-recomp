@@ -2,12 +2,12 @@
 //! Runs tools/linux/setup.py and follows it: its "@progress setup <done> <total>" and "@step <name>" lines on stdout,
 //! and the live detail of <install>/setup/status.json.
 
-use crate::config::{expand, Config};
+use crate::config::{expand, python, Config};
 use std::path::Path;
 use std::process::Command;
 
 pub fn command(repo: &Path, config: &Config, check_only: bool) -> Result<Command, &'static str> {
-    let mut c = Command::new("python3");
+    let mut c = python(repo);
     c.arg("-u").arg(repo.join("tools/linux/setup.py")).current_dir(repo);
     if check_only {
         c.arg("--check");
@@ -45,8 +45,16 @@ pub fn command(repo: &Path, config: &Config, check_only: bool) -> Result<Command
     Ok(c)
 }
 
+/// A release package brings compiler, libraries and Python with it: nothing has to be installed.
+pub fn self_contained(repo: &Path) -> bool {
+    repo.join("sdk/recipe.json").is_file()
+}
+
 /// The Arch packages the project lists. A source checkout also builds the shader translator, so it needs .NET.
 pub fn packages(repo: &Path) -> Vec<String> {
+    if self_contained(repo) {
+        return Vec::new();
+    }
     let text = std::fs::read_to_string(repo.join("tools/linux/arch-packages.txt")).unwrap_or_default();
     let mut list: Vec<String> =
         text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
@@ -155,6 +163,13 @@ mod tests {
         std::fs::write(repo.join("tools/spirv_harness/PREBUILT"), "").unwrap();
         assert_eq!(packages(&repo), ["clang", "ninja"]);
         assert_eq!(packages_line(&packages(&repo)), "sudo pacman -S --needed clang ninja");
+        // a release package needs nothing from the system and runs its own Python
+        std::fs::create_dir_all(repo.join("sdk")).unwrap();
+        std::fs::write(repo.join("sdk/recipe.json"), "{}").unwrap();
+        std::fs::create_dir_all(repo.join("python/bin")).unwrap();
+        std::fs::write(repo.join("python/bin/python3"), "").unwrap();
+        assert!(packages(&repo).is_empty());
+        assert_eq!(command(&repo, &Config::from_ini(&Ini::parse("")), true).unwrap().get_program(), repo.join("python/bin/python3"));
         assert!(packages(Path::new("/nowhere")).is_empty());
         std::fs::remove_dir_all(repo).unwrap();
     }

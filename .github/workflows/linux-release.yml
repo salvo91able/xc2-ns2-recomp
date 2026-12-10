@@ -1,15 +1,18 @@
 name: linux release
 
-# Builds the Linux package and tries it on Arch Linux. Publishing a release whose tag is linux-v* also attaches the
-# package to it.
+# Builds the Linux package and tries it on a bare Arch Linux. Publishing a release whose tag is linux-v* also attaches
+# the package to it.
 on:
   push:
-    branches: [main]
+    branches: [main, linux-sdk]
     paths:
       - .github/workflows/linux-release.yml
       - launcher/native/**
       - tools/linux/**
       - tools/setup/**
+      - xc2/linux/**
+      - xc2/src/**
+      - third_party/fefw-recomp/runtime/**
   release:
     types: [published]
   workflow_dispatch:
@@ -18,11 +21,43 @@ permissions:
   contents: read
 
 jobs:
+  # the runtime, compiled once with the compiler the package carries; the player compiles only the game's own code
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools and libraries
+        run: >
+          bash tools/linux/ci_step.sh apt sh -c
+          'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+          cmake ninja-build pkg-config nasm make gcc g++ binutils
+          libffmpeg-nvenc-dev libvpx-dev libvorbis-dev libogg-dev libdav1d-dev
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev
+          libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev wayland-protocols libdecor-0-dev
+          libpulse-dev libasound2-dev libpipewire-0.3-dev libdrm-dev libgbm-dev libgl-dev libegl-dev
+          libdbus-1-dev libudev-dev'
+      - name: Compiler and lifter packages
+        run: >
+          bash tools/linux/ci_step.sh pip pip install --break-system-packages
+          ziglang==0.17.1 capstone==5.0.9 lz4==4.4.5 zstandard==0.25.0
+      - name: SDK
+        run: bash tools/linux/ci_step.sh sdk python3 tools/linux/sdk.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-sdk
+          path: work/sdk/out
+
   package:
+    needs: sdk
     runs-on: ubuntu-22.04   # an old enough glibc for the launcher to run elsewhere too
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-sdk
+          path: work/sdk/out
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -39,11 +74,14 @@ jobs:
         run: |
           version=dev
           case "$GITHUB_REF" in refs/tags/linux-v*) version=${GITHUB_REF_NAME#linux-v} ;; esac
+          pipx install uv==0.11.32 || pip install uv==0.11.32
           bash tools/linux/ci_step.sh package python3 tools/linux/package_release.py --version "$version" --out "$RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-package
-          path: ${{ runner.temp }}/dist
+          path: |
+            ${{ runner.temp }}/dist/*.tar.gz
+            ${{ runner.temp }}/dist/*.sha256
           compression-level: 0
 
   arch-test:
@@ -56,14 +94,13 @@ jobs:
         with:
           name: linux-package
           path: dist
-      - name: Arch image with the packages the launcher installs
+      - name: A bare Arch desktop, with no compiler and no Python
         run: |
           mkdir -p image
-          cp tools/linux/arch-packages.txt image/
           cat > image/Dockerfile <<'DOCKERFILE'
           FROM archlinux:latest
-          COPY arch-packages.txt /tmp/
-          RUN pacman -Syu --noconfirm $(grep -v '^#' /tmp/arch-packages.txt) xorg-server-xvfb xorg-xauth
+          RUN pacman -Syu --noconfirm mesa vulkan-icd-loader libx11 libxcursor libxi libxrandr libxkbcommon \
+              libxkbcommon-x11 xorg-server-xvfb xorg-xauth
           DOCKERFILE
           bash tools/linux/ci_step.sh image docker build -t xc2-arch image
       - name: Try the package, without network

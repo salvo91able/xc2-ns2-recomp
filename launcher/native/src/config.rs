@@ -3,6 +3,7 @@
 
 use crate::ini::Ini;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const SECTION: &str = "launcher";
 
@@ -51,6 +52,18 @@ pub fn expand(path: &str) -> PathBuf {
         Some(rest) => home().join(rest),
         None => PathBuf::from(path),
     }
+}
+
+/// The interpreter the project's scripts run with: a release package carries its own, a checkout uses the system's.
+pub fn python(repo: &Path) -> Command {
+    let bundled = repo.join("python/bin/python3");
+    if !bundled.is_file() {
+        return Command::new("python3");
+    }
+    let mut c = Command::new(bundled);
+    // the user's own Python settings must not reach into the package's
+    c.env_remove("PYTHONHOME").env_remove("PYTHONPATH");
+    c
 }
 
 pub fn is_repo(dir: &Path) -> bool {

@@ -304,7 +304,7 @@ impl App {
             _ if stopped => l.t("Interrotto.", "Stopped.").to_string(),
             Ok(s) if s.success() && check => l.t("Ci sono tutti gli strumenti.", "All the tools are there.").to_string(),
             Ok(s) if s.success() => l.t("Installazione completata: puoi giocare.", "Installed: you can play.").to_string(),
-            Ok(_) if check && self.has_pacman => l
+            Ok(_) if check && self.has_pacman && !self.repo.as_deref().is_some_and(setup::self_contained) => l
                 .t("Manca qualcosa (vedi sotto): premi Installa pacchetti di sistema.", "Something is missing (see below): press Install system packages.")
                 .to_string(),
             Ok(_) if check => l.t("Manca qualcosa: vedi sotto.", "Something is missing: see below.").to_string(),
@@ -537,7 +537,7 @@ impl App {
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if self.has_pacman {
+            if self.has_pacman && !self.repo.as_deref().is_some_and(setup::self_contained) {
                 let button = egui::Button::new(l.t("Installa pacchetti di sistema", "Install system packages"));
                 if ui.add_enabled(!busy, button).clicked() {
                     self.start_packages(ui.ctx());

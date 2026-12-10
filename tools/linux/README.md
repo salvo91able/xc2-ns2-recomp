@@ -8,10 +8,11 @@ the retail game and the shader pipeline still need testing by someone with a dum
 
 ## Download
 
-The `linux-v*` [releases of this fork](https://github.com/salvo91able/xc2-ns2-recomp/releases) are ready packages: the
-launcher and the shader translator already built, and every source the game build needs, so the install downloads
-nothing. Extract one, run `./xc2-launcher`, press "Install system packages", choose your dump and press "Install /
-update". The game itself is compiled on your computer. The sections below are for working from a clone.
+The `linux-v*` [releases of this fork](https://github.com/salvo91able/xc2-ns2-recomp/releases) are ready packages with
+nothing to install: the launcher, the shader translator, the runtime already compiled, and a Python with the compiler
+(zig) in it. Extract one, run `./xc2-launcher`, choose your dump and press "Install / update". Only the game's own code
+is compiled on your computer, and the install downloads nothing. The package needs glibc 2.38 or newer and your
+graphics card's Vulkan driver. The sections below are for working from a clone.
 
 ## Requirements
 
@@ -23,8 +24,8 @@ Arch:
 sudo pacman -S --needed $(grep -v '^#' tools/linux/arch-packages.txt) dotnet-sdk rust
 ```
 
-The shader translator needs the .NET 10 SDK, the launcher needs Rust; a release package needs neither. SDL3 and the
-other C++ dependencies are fetched by CMake.
+A release package needs none of these. From a clone, the shader translator needs the .NET 10 SDK, the launcher needs
+Rust, and SDL3 and the other C++ dependencies are fetched by CMake.
 
 ## With the launcher
 
@@ -56,7 +57,7 @@ set -a; . ./launch.env; set +a
 
 ## Downloads
 
-The setup fetches two pinned archives named in `tools/setup/deps.lock.json` and checks their SHA-256: the lifter
+From a clone (a release package downloads nothing), the setup fetches two pinned archives named in `tools/setup/deps.lock.json` and checks their SHA-256: the lifter
 (`nxrecomp`, from GitHub) and the Ryubing sources the shader translator is built from (git.ryujinx.app). NuGet and
 CMake's FetchContent need the network too, and the build clones astc-encoder 5.7.0 for the texture transcoder. If an archive cannot be fetched, download it yourself and pass it with
 `--nxrecomp <file>` or `--ryubing <file or folder>`.
@@ -64,10 +65,12 @@ CMake's FetchContent need the network too, and the build clones astc-encoder 5.7
 ## Pieces
 
 - `setup.py`: the whole install. The shader and prefill steps are those of `tools/setup/xc2_setup.py`.
+- `sdk.py`: the release package's precompiled runtime and the recipe to compile and link the game with zig.
 - `package_release.py`, `test_package.sh`, `ci_step.sh`: build and try the release package
   (`.github/workflows/linux-release.yml`).
 - `arch-packages.txt`: the Arch packages, one list for the launcher, the messages and the release test.
-- `build_game.py`: lifts the seven modules and builds `xc2_boot` with the CMake project in `xc2/linux`.
+- `build_game.py`: lifts the seven modules and builds `xc2_boot`, with the CMake project in `xc2/linux` (a clone) or
+  with the package's SDK.
 - `fetch_nxrecomp.py`: the lifter alone.
 - `make_fake_exefs.py`: seven tiny made-up modules, to test the lift, link and load chain without game data.
 - `third_party/fefw-recomp/runtime/compat/linux`: the Win32 calls the runtime uses, on Linux.
