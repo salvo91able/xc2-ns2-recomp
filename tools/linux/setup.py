@@ -26,9 +26,11 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / 'tools' / 'setup'))
 sys.path.insert(0, str(HERE))
 import build_game  # noqa: E402
+import fetch_nxrecomp  # noqa: E402
 import xc2_setup   # noqa: E402
 
 SHADERS = REPO / 'third_party' / 'fefw-recomp' / 'tools' / 'shaders'
+FONTS = REPO / 'third_party' / 'fefw-recomp' / 'runtime' / 'assets' / 'fonts'
 MODULES = [name for name, _ in build_game.MODULES]
 
 
@@ -90,6 +92,9 @@ def ingest(r, args, install):
 
 def build(r, args, install):
     started = r.step('build')
+    if not fetch_nxrecomp.fetch(args.nxrecomp, log=r):
+        return r.end_step('build', started, False, 'the lifter (nxrecomp) could not be fetched: download the archive named '
+                          'in tools/setup/deps.lock.json and run tools/linux/fetch_nxrecomp.py --archive <file>')
     command = [sys.executable, HERE / 'build_game.py', '--exefs', install / 'exefs', '--out', install / 'work',
                '--jobs', str(args.jobs), '--cpu', args.cpu]
     if r.run(command, on_line=lambda line: (print(line, flush=True) if line.startswith('==>') else None,
@@ -159,6 +164,10 @@ def settings(r, install):
         xc2_setup.write_ini(install, REPO)
     xc2_setup.launch_env(install)
     (install / 'save').mkdir(exist_ok=True)
+    # The runtime looks for its fonts in fonts/ beside the executable: without them the game's shared fonts are empty.
+    (install / 'fonts').mkdir(exist_ok=True)
+    for font in FONTS.iterdir():
+        shutil.copy2(font, install / 'fonts' / font.name)
     return r.end_step('settings', started, True)
 
 
@@ -169,6 +178,7 @@ def main():
     source.add_argument('--nup', type=Path, help='the .nup of your own copy')
     source.add_argument('--dump', type=Path, help='a folder with your extracted dump (exefs/ and romfs/)')
     ap.add_argument('--romfs', type=Path, help='the romfs folder when it is not next to the exefs')
+    ap.add_argument('--nxrecomp', type=Path, help='the pinned nxrecomp archive instead of downloading it')
     ap.add_argument('--ryubing', type=Path, help='Ryujinx/Ryubing sources (folder or archive) instead of downloading')
     ap.add_argument('--jobs', type=int, default=0)
     ap.add_argument('--cpu', choices=('auto', 'fma', 'compat'), default='auto')
@@ -178,7 +188,7 @@ def main():
     if args.check:
         print('all tools are there')
         return 0
-    for name in ('install', 'nup', 'dump', 'romfs', 'ryubing'):
+    for name in ('install', 'nup', 'dump', 'romfs', 'ryubing', 'nxrecomp'):
         value = getattr(args, name)
         if value is not None:
             setattr(args, name, value.expanduser().resolve())
