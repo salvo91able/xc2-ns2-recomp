@@ -6,6 +6,7 @@
 //              PlayerCtrl <-> AICtrl and control slots, preserving target lock, and syncing Special & Blade HUDs.
 
 #include "xc2_party_switch.h"
+#include "xc2_nav_overlay.h"
 
 #include <atomic>
 #include <chrono>
@@ -95,7 +96,7 @@ bool game_mode_bit(int bit) {
 
 // The + main menu does not pause GameMain, so it is detected through its UI windows (kinds 0x5f / 0x60, which get a new
 // window id every time the menu opens). Updated once per GameApplet tick by update_game_menu_state().
-bool g_game_menu_open = false;
+std::atomic<bool> g_game_menu_open{false};   // read by the HUD overlays on the presenting thread
 
 bool is_cycle_state_ready(bool log_reason) {
     if (!g_main_base) return false;
@@ -1082,8 +1083,9 @@ void wrap_game_applet_update(::Ctx* c) {
                             std::memory_order_relaxed);
     g_was_enabled = feature_on;
     // The keyboard/mouse prompt style also needs the menu state: it is what decides whether the binding context is Menu or Play, and that
-    // is what lets one physical key mean "select" in a menu and "move" in the field. Gamepad styles do not ask, so they pay nothing.
-    if (c && (feature_on || g_restore_pending.load(std::memory_order_relaxed) || xc2::prompts::keyboard_style_active())) {
+    // is what lets one physical key mean "select" in a menu and "move" in the field. The navigation overlay asks too, to hide itself
+    // behind the menu.
+    if (c && (feature_on || g_restore_pending.load(std::memory_order_relaxed) || xc2::prompts::keyboard_style_active() || xc2::nav::enabled())) {
         // What this costs, measured: two guest calls per frame. Logged every 300 frames (~5 s at 60 fps) so the number is not a guess.
         const auto t0 = std::chrono::steady_clock::now();
         update_game_menu_state(c);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "xc2_nav_overlay.h"
 #include "xc2_nav_mesh.h"
+#include "xc2_party_switch.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1927,22 +1928,22 @@ void draw(const nxrt::gfx::HudCanvas& c) {
     }
     if (vp_norm < 1e-3f) return;
 
-    // 2. Read current map ID, player 3D position, and combat/cutscene auto-hide state.
+    // 2. Read current map ID, player 3D position, and combat/cutscene/menu auto-hide state.
     uint32_t map_id = 0;
     if (!read_current_map_id(mb, map_id)) return;
 
     const bool in_battle = read_in_battle(mb);
     const bool in_event = read_in_event(mb);
-    const bool hide_now = in_battle || in_event;
+    const bool hide_now = in_battle || in_event || xc2::party::main_menu_open();
     static float s_vis_alpha = 1.0f;
     static int64_t s_last_vis_ms = 0;
     const int64_t cur_ms = now_ms();
     const float dt = (s_last_vis_ms > 0) ? std::clamp(static_cast<float>(cur_ms - s_last_vis_ms) * 0.001f, 0.001f, 0.1f) : 0.016f;
     s_last_vis_ms = cur_ms;
     if (hide_now) {
-        s_vis_alpha = std::max(0.0f, s_vis_alpha - dt / 0.20f);  // 0.2s smooth fade-out into combat/cutscene
+        s_vis_alpha = std::max(0.0f, s_vis_alpha - dt / 0.20f);  // 0.2s smooth fade-out into combat/cutscene/menu
     } else {
-        s_vis_alpha = std::min(1.0f, s_vis_alpha + dt / 0.50f);  // 0.5s gentle re-entry after combat/cutscene
+        s_vis_alpha = std::min(1.0f, s_vis_alpha + dt / 0.50f);  // 0.5s gentle re-entry afterwards
     }
 
     Vec3 player{};
