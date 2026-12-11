@@ -96,6 +96,14 @@ struct SetupRun {
     job: Job,
 }
 
+/// The question after unpacking: delete the .nup or keep it.
+struct AskDelete {
+    nup: PathBuf,
+    size: u64,
+    /// packages still only in the .nup
+    others: u32,
+}
+
 #[derive(Default)]
 struct SetupView {
     run: Option<SetupRun>,
@@ -104,6 +112,12 @@ struct SetupView {
     step: String,
     detail: String,
     detail_read: Option<Instant>,
+    /// the .nup this run unpacks
+    nup: Option<PathBuf>,
+    /// (part, bytes done, bytes in all) of the extraction
+    extract: Option<(String, u64, u64)>,
+    /// packages of the .nup that the installation does not unpack
+    others: u32,
     /// (ok, message) of the last run
     result: Option<(bool, String)>,
     /// the command to type, when the packages could not be installed from here
@@ -137,6 +151,9 @@ pub struct App {
     log: LogView,
     has_pacman: bool,
     menu: Option<(bool, String)>,
+    ask_delete: Option<AskDelete>,
+    /// (ok, message) after the answer
+    deleted: Option<(bool, String)>,
 }
 
 impl App {
@@ -165,6 +182,8 @@ impl App {
             log: LogView::default(),
             has_pacman: Path::new("/usr/bin/pacman").is_file(),
             menu: None,
+            ask_delete: None,
+            deleted: None,
         }
     }
 
@@ -221,6 +240,10 @@ impl App {
         };
         // a build must not outlive the launcher
         self.run(ctx, command, Stopper::tied(), if check { Job::Check } else { Job::Install });
+        if !check && self.config.source == "nup" {
+            self.setup.nup = Some(expand(&self.config.nup));
+            self.deleted = None;
+        }
     }
 
     fn start_packages(&mut self, ctx: &egui::Context) {
@@ -264,9 +287,27 @@ impl App {
                     view.progress = (done, total);
                     continue;
                 }
+                setup::Line::Extract { part, done, total } => {
+                    view.extract = Some((part.to_string(), done, total));
+                    continue;
+                }
+                setup::Line::Packages(others) => {
+                    view.others = others;
+                    continue;
+                }
+                setup::Line::Extracted => {
+                    if let Some(nup) = view.nup.clone() {
+                        let kept = nup.to_string_lossy() == self.config.keep_nup;
+                        if let (false, Ok(meta)) = (kept, std::fs::metadata(&nup)) {
+                            self.ask_delete = Some(AskDelete { nup, size: meta.len(), others: view.others });
+                        }
+                    }
+                    continue;
+                }
                 setup::Line::Step(name) => {
                     view.step = name.to_string();
                     view.detail.clear();
+                    view.extract = None;
                 }
                 setup::Line::Text => {}
             }
@@ -323,9 +364,64 @@ impl App {
         view.result = Some((ok, message));
         view.run = None;
         view.detail.clear();
+        view.extract = None;
         if !check {
             self.page = settings::Page::load(&install);
         }
+    }
+
+    fn delete_question(&mut self, ctx: &egui::Context) {
+        let l = self.lang();
+        let Some(ask) = &self.ask_delete else { return };
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("delete-nup")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading(l.t("Estrazione completata", "Unpacking finished"));
+            ui.add_space(6.0);
+            let size = setup::size_text(ask.size, l.0);
+            ui.label(format!(
+                "{} {size}.",
+                l.t("Il gioco è stato estratto e verificato. Vuoi eliminare il file .nup? Libereresti", "The game is unpacked and verified. Delete the .nup file? That frees")
+            ));
+            ui.label(RichText::new(ask.nup.to_string_lossy()).weak().small());
+            if ask.others > 0 {
+                ui.add_space(6.0);
+                ui.colored_label(
+                    BAD,
+                    format!(
+                        "{} {}. {}",
+                        l.t("Attenzione: il file contiene altri pacchetti non estratti (DLC compresi):", "Warning: the file holds other packages that were not unpacked (DLC among them):"),
+                        ask.others,
+                        l.t("Se lo elimini li perdi.", "Deleting it loses them.")
+                    ),
+                );
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button(l.t("Tieni il file", "Keep the file")).clicked() {
+                    answer = Some(false);
+                }
+                let delete = egui::Button::new(RichText::new(l.t("Elimina definitivamente", "Delete permanently")).color(BAD));
+                if ui.add(delete).clicked() {
+                    answer = Some(true);
+                }
+            });
+        });
+        let Some(delete) = answer else { return };
+        let Some(ask) = self.ask_delete.take() else { return };
+        if !delete {
+            self.config.keep_nup = ask.nup.to_string_lossy().into_owned();
+            return;
+        }
+        self.deleted = Some(match std::fs::remove_file(&ask.nup) {
+            Ok(()) => {
+                // the next Install / update goes on from the unpacked files
+                self.config.source = "none".into();
+                self.config.nup.clear();
+                (true, l.t("File .nup eliminato.", "The .nup file was deleted.").to_string())
+            }
+            Err(e) => (false, format!("{}: {e}", l.t("Non riesco a eliminare il .nup", "The .nup could not be deleted"))),
+        });
     }
 
     // ---- play -----------------------------------------------------------------------------------------------------
@@ -576,12 +672,28 @@ impl App {
             } else {
                 (format!("{done}/{total} · {name}"), done as f32 / total as f32)
             };
+            let (mut text, mut fraction) = (text, fraction);
+            if let Some((part, bytes, all)) = &view.extract {
+                text = format!(
+                    "{text} · {part}: {} / {} ({}%)",
+                    setup::size_text(*bytes, l.0),
+                    setup::size_text(*all, l.0),
+                    *bytes * 100 / (*all).max(1)
+                );
+                // the exefs is a sliver of the step: the bar follows the romfs
+                if part == "romfs" && *all > 0 {
+                    fraction = (done as f32 + *bytes as f32 / *all as f32) / total as f32;
+                }
+            }
             ui.add(egui::ProgressBar::new(fraction).text(text).animate(running));
             if !view.detail.is_empty() {
                 ui.label(RichText::new(&view.detail).monospace().small().weak());
             }
         }
         if let Some((ok, message)) = &view.result {
+            ui.colored_label(if *ok { GOOD } else { BAD }, message);
+        }
+        if let Some((ok, message)) = &self.deleted {
             ui.colored_label(if *ok { GOOD } else { BAD }, message);
         }
         if let Some(line) = &view.manual {
@@ -802,6 +914,7 @@ impl eframe::App for App {
             Tab::Settings => self.settings_tab(ui),
             Tab::Log => self.log_tab(ui),
         });
+        self.delete_question(ui.ctx());
 
         self.picker.dialog.update(ui.ctx());
         if let Some(path) = self.picker.dialog.take_picked() {

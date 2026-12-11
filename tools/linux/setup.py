@@ -91,6 +91,12 @@ def check_requirements():
         build_game.die('\n  '.join(lines))
 
 
+def forward_extraction(line):
+    """The extractor's progress lines go on to the launcher."""
+    if line.startswith(('@extract ', '@packages ')):
+        print(line, flush=True)
+
+
 def ingest(r, args, install):
     started = r.step('ingest')
     exefs, romfs = install / 'exefs', install / 'romfs'
@@ -100,8 +106,11 @@ def ingest(r, args, install):
             # With the .nup there, always run: the extractor skips what is complete, so an interrupted setup resumes.
             if marker.is_file() and not args.nup.is_file():
                 continue
-            if r.run([sys.executable, extract, '--nup', args.nup, '--pkg', '0', '--part', part, '--out', out]):
+            command = [sys.executable, extract, '--nup', args.nup, '--pkg', '0', '--part', part, '--out', out, '--progress']
+            if r.run(command, on_line=forward_extraction):
                 return r.end_step('ingest', started, False, f'the {part} could not be unpacked')
+        if args.nup.is_file():
+            print('@extracted', flush=True)   # the launcher then asks whether to keep the .nup
     elif args.dump:
         dump = args.dump
         found = dump if (dump / 'main').is_file() else dump / 'exefs'

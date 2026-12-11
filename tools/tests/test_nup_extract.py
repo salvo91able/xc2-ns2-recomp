@@ -95,6 +95,17 @@ class NupExtractTest(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [])
         self.assertNotEqual(self.run_tool("--verify").returncode, 0)
 
+    def test_progress_lines(self):
+        files = [("a.bin", b"a" * 700, b"a" * 700, 0), ("b.bin", b"b" * 300, b"b" * 300, 0)]
+        make_nup(self.nup, files)
+        args = ("--pkg", "0", "--part", "romfs", "--out", str(self.out), "--progress")
+        lines = [x for x in self.run_tool(*args).stdout.splitlines() if x.startswith("@")]
+        self.assertEqual(lines, ["@packages 0", "@extract romfs 0 1000", "@extract romfs 700 1000",
+                                 "@extract romfs 1000 1000"])
+        # a second run finds everything there and still ends at 100 %
+        self.assertEqual(self.run_tool(*args).stdout.splitlines()[-2], "@extract romfs 1000 1000")
+        self.assertNotIn("@", self.run_tool(*args[:-1]).stdout)
+
     @unittest.skipUnless(HAS_ZSTD, "zstandard is not installed")
     def test_compressed_file_comes_out_in_blocks(self):
         import zstandard

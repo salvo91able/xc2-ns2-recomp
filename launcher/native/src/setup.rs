@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Runs tools/linux/setup.py and follows it: its "@progress setup <done> <total>" and "@step <name>" lines on stdout,
-//! and the live detail of <install>/setup/status.json.
+//! Runs tools/linux/setup.py and follows it: its "@progress setup <done> <total>", "@step <name>" and extraction
+//! lines on stdout, and the live detail of <install>/setup/status.json.
 
 use crate::config::{expand, python, Config};
 use std::path::Path;
@@ -80,6 +80,12 @@ pub fn packages_line(packages: &[String]) -> String {
 pub enum Line<'a> {
     Progress(u32, u32),
     Step(&'a str),
+    /// bytes unpacked so far from the .nup, of one part of it ("exefs" or "romfs")
+    Extract { part: &'a str, done: u64, total: u64 },
+    /// how many packages of the .nup the installation leaves in it
+    Packages(u32),
+    /// the .nup has been unpacked and verified
+    Extracted,
     Text,
 }
 
@@ -89,6 +95,20 @@ pub fn parse(line: &str) -> Line<'_> {
         if let (Some(Ok(done)), Some(Ok(total))) = (it.next(), it.next()) {
             return Line::Progress(done, total);
         }
+    }
+    if let Some(rest) = line.strip_prefix("@extract ") {
+        let mut it = rest.split_whitespace();
+        let part = it.next().unwrap_or_default();
+        let mut bytes = it.map(str::parse::<u64>);
+        if let (Some(Ok(done)), Some(Ok(total))) = (bytes.next(), bytes.next()) {
+            return Line::Extract { part, done, total };
+        }
+    }
+    if let Some(Ok(n)) = line.strip_prefix("@packages ").map(|n| n.trim().parse()) {
+        return Line::Packages(n);
+    }
+    if line == "@extracted" {
+        return Line::Extracted;
     }
     // "[12:00:00] @step build"
     if let Some((_, name)) = line.split_once("@step ") {
@@ -114,6 +134,15 @@ pub fn failure(install: &Path) -> String {
     steps.filter(|s| s["state"] == "failed").filter_map(|s| s["note"].as_str()).collect::<Vec<_>>().join("; ")
 }
 
+/// "3.2 GB", "540 MB": decimal units, with the decimal mark of the language.
+pub fn size_text(bytes: u64, italian: bool) -> String {
+    if bytes < 1_000_000_000 {
+        return format!("{} MB", bytes / 1_000_000);
+    }
+    let text = format!("{:.1} GB", bytes as f64 / 1e9);
+    if italian { text.replace('.', ",") } else { text }
+}
+
 /// How far into the step a "[70/136] Building ..." detail is, 0 when it does not say.
 pub fn fraction(detail: &str) -> f32 {
     let counts = detail.strip_prefix('[').and_then(|d| d.split_once(']')).and_then(|(n, _)| n.split_once('/'));
@@ -133,6 +162,17 @@ mod tests {
         assert_eq!(parse("@progress setup 2 5"), Line::Progress(2, 5));
         assert_eq!(parse("[10:00:00] @step shaders"), Line::Step("shaders"));
         assert_eq!(parse("==> lift main"), Line::Text);
+        assert_eq!(parse("@extract romfs 5 20"), Line::Extract { part: "romfs", done: 5, total: 20 });
+        assert_eq!(parse("@extract romfs x"), Line::Text);
+        assert_eq!(parse("@packages 7"), Line::Packages(7));
+        assert_eq!(parse("@extracted"), Line::Extracted);
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(size_text(540_000_000, true), "540 MB");
+        assert_eq!(size_text(3_240_000_000, true), "3,2 GB");
+        assert_eq!(size_text(3_240_000_000, false), "3.2 GB");
     }
 
     #[test]

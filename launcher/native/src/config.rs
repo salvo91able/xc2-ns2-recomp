@@ -15,6 +15,8 @@ pub struct Config {
     /// "nup", "dump" or "none" (already unpacked into the install folder)
     pub source: String,
     pub nup: String,
+    /// the .nup the player chose to keep after unpacking: no need to ask again
+    pub keep_nup: String,
     pub dump: String,
     pub romfs: String,
     pub ryubing: String,
@@ -107,6 +109,7 @@ impl Config {
             repo: get("repo", ""),
             source: get("source", "nup"),
             nup: get("nup", ""),
+            keep_nup: get("keep_nup", ""),
             dump: get("dump", ""),
             romfs: get("romfs", ""),
             ryubing: get("ryubing", ""),
@@ -127,6 +130,7 @@ impl Config {
             ("repo", &self.repo),
             ("source", &self.source),
             ("nup", &self.nup),
+            ("keep_nup", &self.keep_nup),
             ("dump", &self.dump),
             ("romfs", &self.romfs),
             ("ryubing", &self.ryubing),

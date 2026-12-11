@@ -169,7 +169,22 @@ def verify_file(f, size, off, codec, stored, digest):
     return (got == digest), ("ok" if got == digest else "sha256 %s != %s" % (got.hex()[:16], digest.hex()[:16]))
 
 
-def extract_file(f, dst, size, off, codec, stored, digest):
+class Progress:
+    """"@extract <part> <bytes done> <bytes in all>" lines for a front end, one each time the percentage moves."""
+
+    def __init__(self, part, total, on):
+        self.part, self.total, self.on = part, total, on
+        self.done, self.shown = 0, -1
+
+    def add(self, n):
+        self.done += n
+        percent = self.done * 100 // self.total if self.total else 100
+        if self.on and percent != self.shown:
+            self.shown = percent
+            print("@extract %s %d %d" % (self.part, self.done, self.total), flush=True)
+
+
+def extract_file(f, dst, size, off, codec, stored, digest, wrote=lambda n: None):
     """Write one file record to dst. It gets that name only when complete and verified, so an interrupted run never
     leaves a file that looks finished."""
     part = dst + '.part'
@@ -181,6 +196,7 @@ def extract_file(f, dst, size, off, codec, stored, digest):
                 h.update(b)
                 g.write(b)
                 got += len(b)
+                wrote(len(b))
         if size and got != size:
             raise ValueError("size mismatch: %d != %d" % (got, size))
         if h.digest() != digest:
@@ -203,6 +219,7 @@ def main():
     ap.add_argument('--files', type=int, default=None, metavar='PKG')
     ap.add_argument('--verify', action='store_true')
     ap.add_argument('--max-gb', type=float, default=0.0)
+    ap.add_argument('--progress', action='store_true', help='report "@extract" lines while extracting')
     a = ap.parse_args()
     m = load(a.nup)
     if a.list or (a.pkg < 0 and not a.verify and a.files is None):
@@ -263,14 +280,20 @@ def main():
     f = m['f']
     done = 0
     t0 = time.time()
+    progress = Progress(a.part, total, a.progress)
+    if a.progress:
+        others = sum(1 for i in range(m['pkgs']) if i != a.pkg and pkg_rec(m, i)['root'] != 0xFFFFFFFF)
+        print("@packages %d" % others, flush=True)
+    progress.add(0)
     for p, size, off, codec, stored, digest in out:
         dst = os.path.join(a.out, p.replace('/', os.sep))
         if os.path.exists(dst) and os.path.getsize(dst) == size:
             done += size
+            progress.add(size)
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         try:
-            extract_file(f, dst, size, off, codec, stored, digest)
+            extract_file(f, dst, size, off, codec, stored, digest, progress.add)
         except Exception as e:
             sys.exit("%s: %s" % (p, e))
         done += size
