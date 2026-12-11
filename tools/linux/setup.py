@@ -97,7 +97,8 @@ def ingest(r, args, install):
     if args.nup:
         extract = REPO / 'tools' / 'analysis' / 'nup_extract.py'
         for part, out, marker in (('exefs', exefs, exefs / 'main'), ('romfs', romfs, romfs / 'bf2.ard')):
-            if marker.is_file():
+            # With the .nup there, always run: the extractor skips what is complete, so an interrupted setup resumes.
+            if marker.is_file() and not args.nup.is_file():
                 continue
             if r.run([sys.executable, extract, '--nup', args.nup, '--pkg', '0', '--part', part, '--out', out]):
                 return r.end_step('ingest', started, False, f'the {part} could not be unpacked')

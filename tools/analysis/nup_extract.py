@@ -108,18 +108,36 @@ def walk(m, d, prefix, out, only):
             out.append((p, size, off, codec, stored, digest))
 
 
-def sha_region(f, off, stored):
-    """SHA-256 over `stored` bytes at `off`, streamed."""
-    h = hashlib.sha256()
+class Extent:
+    """The next `left` bytes of a file, as a stream the zstd reader can pull from."""
+
+    def __init__(self, f, left):
+        self.f, self.left = f, left
+
+    def read(self, n=-1):
+        if n < 0 or n > self.left:
+            n = self.left
+        b = self.f.read(n)
+        self.left -= len(b)
+        return b
+
+
+def content(f, off, codec, stored):
+    """The decompressed content of a file record, in blocks of at most CHUNK bytes.
+
+    Never in one piece: single files of a game are several GB, compressed and plain together more than a 16 GB machine
+    has free."""
     f.seek(off)
-    left = stored
-    while left:
-        b = f.read(min(CHUNK, left))
+    source = Extent(f, stored)
+    if codec == 1:
+        import zstandard
+        # a frame written with a long window needs it allowed here; memory follows the frame's own window
+        source = zstandard.ZstdDecompressor(max_window_size=1 << 31).stream_reader(source)
+    while True:
+        b = source.read(CHUNK)
         if not b:
-            return None
-        h.update(b)
-        left -= len(b)
-    return h.digest()
+            return
+        yield b
 
 
 def verify_file(f, size, off, codec, stored, digest):
@@ -127,28 +145,45 @@ def verify_file(f, size, off, codec, stored, digest):
     total = os.fstat(f.fileno()).st_size
     if off + stored > total:
         return False, "extent runs past the end (%d + %d > %d)" % (off, stored, total)
-    if codec == 0:
-        if stored != size:
-            return False, "stored %d != size %d for a stored record" % (stored, size)
-        got = sha_region(f, off, stored)
-        if got is None:
-            return False, "short read"
-        return (got == digest), ("ok" if got == digest else "sha256 %s != %s" % (got.hex()[:16], digest.hex()[:16]))
-    if codec == 1:
-        import zstandard
-        f.seek(off)
-        blob = f.read(stored)
-        if len(blob) != stored:
-            return False, "short read"
-        try:
-            data = zstandard.ZstdDecompressor().decompress(blob, max_output_size=size or 0)
-        except Exception as e:
-            return False, "zstd: %s" % e
-        if size and len(data) != size:
-            return False, "inflated %d != size %d" % (len(data), size)
-        got = hashlib.sha256(data).digest()
-        return (got == digest), ("ok" if got == digest else "sha256 %s != %s" % (got.hex()[:16], digest.hex()[:16]))
-    return False, "unknown codec %d" % codec
+    if codec not in (0, 1):
+        return False, "unknown codec %d" % codec
+    if codec == 0 and stored != size:
+        return False, "stored %d != size %d for a stored record" % (stored, size)
+    h = hashlib.sha256()
+    got = 0
+    try:
+        for b in content(f, off, codec, stored):
+            h.update(b)
+            got += len(b)
+    except Exception as e:
+        return False, "zstd: %s" % e
+    if size and got != size:
+        return False, "%s %d != size %d" % ("inflated" if codec else "read", got, size)
+    got = h.digest()
+    return (got == digest), ("ok" if got == digest else "sha256 %s != %s" % (got.hex()[:16], digest.hex()[:16]))
+
+
+def extract_file(f, dst, size, off, codec, stored, digest):
+    """Write one file record to dst. It gets that name only when complete and verified, so an interrupted run never
+    leaves a file that looks finished."""
+    part = dst + '.part'
+    h = hashlib.sha256()
+    got = 0
+    try:
+        with open(part, 'wb') as g:
+            for b in content(f, off, codec, stored if codec == 1 else size):
+                h.update(b)
+                g.write(b)
+                got += len(b)
+        if size and got != size:
+            raise ValueError("size mismatch: %d != %d" % (got, size))
+        if h.digest() != digest:
+            raise ValueError("sha256 mismatch")
+    except BaseException:
+        if os.path.exists(part):
+            os.remove(part)
+        raise
+    os.replace(part, dst)
 
 
 def main():
@@ -222,39 +257,16 @@ def main():
     f = m['f']
     done = 0
     t0 = time.time()
-    dec = None
     for p, size, off, codec, stored, digest in out:
         dst = os.path.join(a.out, p.replace('/', os.sep))
         if os.path.exists(dst) and os.path.getsize(dst) == size:
             done += size
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        f.seek(off)
-        if codec == 1:
-            if dec is None:
-                import zstandard
-                dec = zstandard.ZstdDecompressor()
-            raw = f.read(stored)
-            data = dec.decompress(raw, max_output_size=size if size else 0)
-            if size and len(data) != size:
-                sys.exit("size mismatch at %s: %d != %d" % (p, len(data), size))
-            if hashlib.sha256(data).digest() != digest:
-                sys.exit("sha256 mismatch at %s" % p)
-            with open(dst, 'wb') as g:
-                g.write(data)
-        else:
-            h = hashlib.sha256()
-            left = size
-            with open(dst, 'wb') as g:
-                while left:
-                    b = f.read(min(CHUNK, left))
-                    if not b:
-                        sys.exit("short read at %s" % p)
-                    h.update(b)
-                    g.write(b)
-                    left -= len(b)
-            if h.digest() != digest:
-                sys.exit("sha256 mismatch at %s" % p)
+        try:
+            extract_file(f, dst, size, off, codec, stored, digest)
+        except Exception as e:
+            sys.exit("%s: %s" % (p, e))
         done += size
         if a.max_gb and done >= a.max_gb * 1e9:
             print("  stop at %.2f GB (--max-gb)" % (done / 1e9))
