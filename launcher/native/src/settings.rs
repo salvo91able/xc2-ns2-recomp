@@ -161,6 +161,13 @@ pub const SECTIONS: &[(Text, &[Field])] = &[
                 ("Le voci restano in giapponese o inglese.", "Voices stay Japanese or English."),
             ),
             field(File::Game, "xc2", "nav_overlay", ("Indicatori 3D degli obiettivi (F3)", "3D objective markers (F3)"), Kind::Toggle, "1"),
+            hint(
+                field(
+                    File::Game, "xc2", "nav_delay", ("Ritardo degli indicatori 3D", "3D marker delay"),
+                    Kind::Choice(&[("0", ("Nessuno", "None")), ("1", ("1 fotogramma", "1 frame")), ("2", ("2 fotogrammi", "2 frames"))]), "0",
+                ),
+                ("Cambialo solo se la linea resta indietro o anticipa quando giri la visuale.", "Change it only if the line trails or leads while you turn the view."),
+            ),
             field(
                 File::Game, "xc2", "nav_color", ("Colore degli indicatori", "Marker colour"),
                 Kind::Choice(&[

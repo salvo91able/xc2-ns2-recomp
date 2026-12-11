@@ -2762,6 +2762,7 @@ static void arm_frame_boundary(uint64_t main_base) {
             NXLOG_I("xc2", "frame_boundary: first boundary tick at main+0xb8eaa0 (lr=0x%llx)",
                     static_cast<unsigned long long>(c->x[30]));
         }
+        xc2::nav::sample();   // before the limiter's wait: the camera of the frame just built
         nxrt::play::frame_boundary_tick();
         return 0;
     });

@@ -20,6 +20,9 @@ void toggle();
 void cycle_color();
 bool enabled();
 
+// The game's thread, once per frame at its frame sync: takes the camera and the player for the frame it is about to hand over.
+void sample();
+
 // Per-frame HUD draw callback registered with nxrt::play::set_hud_callback().
 void draw(const nxrt::gfx::HudCanvas& c);
 

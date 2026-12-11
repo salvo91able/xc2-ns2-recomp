@@ -1340,6 +1340,8 @@ namespace {
 // Written by the game thread in present(), read by the main thread at the frame boundary (the same thread in Pokopia).
 std::atomic<uint64_t> g_frame_work[4];
 std::atomic<uint64_t> g_frame_count{0};
+std::atomic<void (*)(uint64_t)> g_present_latch{nullptr};   // set_present_latch
+std::atomic<uint64_t> g_drawing_frame{0};                   // the present the render thread is on
 
 bool gpu_wait_frames(int frames_back, uint64_t timeout_ns) {
     const uint64_t n = g_frame_count.load(std::memory_order_acquire);
@@ -1377,6 +1379,8 @@ void present(Window* window, int index) {
         g_frame_work[n & 3].store(g->reserved.load(), std::memory_order_relaxed);
         g_frame_count.store(n + 1, std::memory_order_release);
     }
+    const uint64_t frame = g_frame_count.load(std::memory_order_relaxed);
+    if (const auto latch = g_present_latch.load(std::memory_order_acquire)) latch(frame);
     // auto (XC2 NS2's default, xc2_boot.cpp): lead by one frame only while [nvn] mirror_capture is on, which is what makes a guest that
     // rewrites buffers for the next frame safe; without it 0, so the GPU never reads what the guest writes ahead (torn parts of the picture)
     static const int ahead = [] {
@@ -1390,6 +1394,7 @@ void present(Window* window, int index) {
     if (ahead == 0 || on_render_thread()) {
         Ref<Window> keep = Ref<Window>::share(window);
         run_on_render_thread([&] {
+            g_drawing_frame.store(frame, std::memory_order_release);
             present_on_render_thread(window, index);
             if (g->dev->device_lost()) retire();
         });
@@ -1405,13 +1410,14 @@ void present(Window* window, int index) {
     Ref<Window> keep = Ref<Window>::share(window);
     {
         std::lock_guard<std::mutex> lk(g->qmu);
-        g->queue.push_back([keep, index] {
+        g->queue.push_back([keep, index, frame] {
             auto release = on_exit([] {
                 std::lock_guard<std::mutex> l2(g->pmu);
                 --g->presents_pending;
                 g->pcv.notify_all();
             });
             test_throw(g_test_presents);
+            g_drawing_frame.store(frame, std::memory_order_release);
             present_on_render_thread(keep.get(), index);
             if (g->dev->device_lost()) retire();
         });
@@ -1698,6 +1704,9 @@ void tear_down() {
 bool init_for_test(gfx::Device& dev, gfx::Renderer* renderer) { return bring_up(dev, renderer, nullptr, false); }
 void shutdown_for_test() { tear_down(); }
 
+void set_present_latch(void (*latch)(uint64_t)) { g_present_latch.store(latch, std::memory_order_release); }
+uint64_t drawing_frame() { return g_drawing_frame.load(std::memory_order_acquire); }
+
 }  // namespace nxrt::nvn::be::gpu
 
 namespace nxrt::nvn {
@@ -1725,6 +1734,8 @@ bool prepare_shaders(const ShaderPrepareOptions& o, ShaderPrepareResult* r) {
     return be::gpu::gpl_prepare(o, &out);
 }
 bool backend_installed() { return be::gpu::active(); }
+void set_present_latch(void (*latch)(uint64_t frame)) { be::gpu::set_present_latch(latch); }
+uint64_t drawing_frame() { return be::gpu::drawing_frame(); }
 void backend_flush_caches() {
     if (be::gpu::active()) be::gpu::flush_caches();
 }

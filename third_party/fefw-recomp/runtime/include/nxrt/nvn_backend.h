@@ -131,6 +131,13 @@ struct ShaderPrepareResult {
 };
 bool prepare_shaders(const ShaderPrepareOptions& o, ShaderPrepareResult* r);
 
+// A HUD drawn over the game reads the game's memory on the render thread, when the game's own threads may have moved on: what it
+// reads there can belong to a later frame than the picture under it. The latch lets the game's side copy what the HUD needs when
+// a frame is handed over (called on the game's thread at each present, with the frame's number, counted from 1), and
+// drawing_frame() tells the HUD, on the render thread, which frame it is drawing over (0: none yet).
+void set_present_latch(void (*latch)(uint64_t frame));
+uint64_t drawing_frame();
+
 struct BackendStats {
     uint64_t submits = 0, lists_replayed = 0, draws = 0, draws_skipped = 0, dispatches = 0, clears = 0, copies = 0, presents = 0;
     uint64_t passes = 0, pass_breaks = 0, pipelines_created = 0, pipeline_cache_hits = 0, descriptor_sets = 0;

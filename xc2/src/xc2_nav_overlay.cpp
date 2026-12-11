@@ -4,6 +4,7 @@
 #include "xc2_party_switch.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cfloat>
 #include <chrono>
@@ -18,6 +19,7 @@
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/nvn_backend.h"
 #include "nxrt/services.h"
 
 namespace xc2::nav {
@@ -244,6 +246,56 @@ bool read_in_event(uint64_t mb) {
     if (!safe_read(mb + off301::kEventSingleton, ptr) || !ptr) return false;
     if (!safe_read(ptr + 0x78ull, flags)) return false;
     return (flags & 2u) != 0u;
+}
+
+// What the overlay needs of one frame. The overlay is drawn on the render thread, when the game may already be working on a later
+// frame: reading the live camera there made the markers jump against the picture, more the higher the frame rate. So the game's
+// thread samples it at its frame sync (sample()), and each present takes the newest sample with it.
+struct FrameState {
+    uint64_t frame = 0;
+    float vp[16] = {};
+    Vec3 cam_pos{}, cam_tgt{}, player{};
+    bool has_player = false;
+    bool valid = false;
+};
+std::mutex g_state_mu;
+FrameState g_sample;                    // the newest sample from the frame sync
+std::array<FrameState, 8> g_frames{};   // by present number
+uint64_t g_delay = 0;                   // [xc2] nav_delay, set once in init
+
+bool read_frame_state(uint64_t mb, FrameState& s) {
+    if (!safe_read_bytes(mb + off301::kGfInfoViewProj, s.vp, sizeof s.vp)) return false;
+    safe_read(mb + off301::kGfInfoCamPos, s.cam_pos);
+    safe_read(mb + off301::kGfInfoCamTgt, s.cam_tgt);
+    s.has_player = read_player_pos(mb, s.cam_tgt, s.player);
+    s.valid = true;
+    return true;
+}
+
+// nxrt::nvn::set_present_latch: on the game's thread, at every present.
+void on_present(uint64_t frame) {
+    const uint64_t mb = g_main_base.load(std::memory_order_relaxed);
+    if (!mb || g_mode.load(std::memory_order_relaxed) <= 0) return;
+    std::lock_guard<std::mutex> lk(g_state_mu);
+    FrameState s = g_sample;
+    if (!s.valid && !read_frame_state(mb, s)) return;   // no frame sync hook: read now
+    s.frame = frame;
+    g_frames[frame % g_frames.size()] = s;
+}
+
+// The state that belongs to the picture being drawn; the live one when that frame has none.
+bool drawn_frame_state(uint64_t mb, FrameState& out) {
+    const uint64_t drawing = nxrt::nvn::drawing_frame();
+    if (drawing > g_delay) {
+        const uint64_t want = drawing - g_delay;
+        std::lock_guard<std::mutex> lk(g_state_mu);
+        const FrameState& s = g_frames[want % g_frames.size()];
+        if (s.valid && s.frame == want) {
+            out = s;
+            return true;
+        }
+    }
+    return read_frame_state(mb, out);
 }
 
 void collect_locators(uint64_t mb, uint32_t current_map_id, std::vector<NavMarker>& out, OffMapTarget& out_offmap) {
@@ -1869,6 +1921,8 @@ void init(uint64_t main_base) {
     g_debug.store(dbg, std::memory_order_relaxed);
     const std::string romfs = nxrt::config_get_str("fs", "romfs", "game/romfs");
     mesh_init(romfs);
+    g_delay = static_cast<uint64_t>(std::clamp<int64_t>(nxrt::config_get_int("xc2", "nav_delay", 0), 0, 3));
+    nxrt::nvn::set_present_latch(&on_present);
     const char* col_name = (scheme == 1) ? "crimson" : (scheme == 2) ? "auto" : (scheme == 3) ? "cyan" : "aegis";
     NXLOG_I(kTag, "3D nav overlay ready (main=0x%llx, mode=%d, color=%s, debug=%d, romfs=%s, toggle=F3, color=Shift+F3)",
             static_cast<unsigned long long>(main_base), en ? 2 : 0,
@@ -1876,7 +1930,17 @@ void init(uint64_t main_base) {
 }
 
 void shutdown() {
+    nxrt::nvn::set_present_latch(nullptr);
     mesh_shutdown();
+}
+
+void sample() {
+    const uint64_t mb = g_main_base.load(std::memory_order_relaxed);
+    if (!mb || g_mode.load(std::memory_order_relaxed) <= 0) return;
+    FrameState s;
+    if (!read_frame_state(mb, s)) return;
+    std::lock_guard<std::mutex> lk(g_state_mu);
+    g_sample = s;
 }
 
 void toggle() {
@@ -1913,12 +1977,11 @@ void draw(const nxrt::gfx::HudCanvas& c) {
     const uint64_t mb = g_main_base.load(std::memory_order_relaxed);
     if (!mb) return;
 
-    // 1. Read camera view-projection matrix + camera pos/target.
-    float vp[16] = {};
-    Vec3 cam_pos{}, cam_tgt{};
-    if (!safe_read_bytes(mb + off301::kGfInfoViewProj, vp, sizeof vp)) return;
-    safe_read(mb + off301::kGfInfoCamPos, cam_pos);
-    safe_read(mb + off301::kGfInfoCamTgt, cam_tgt);
+    // 1. The camera view-projection matrix, camera pos/target and player of the frame being drawn.
+    FrameState state;
+    if (!drawn_frame_state(mb, state)) return;
+    const float (&vp)[16] = state.vp;
+    const Vec3 cam_pos = state.cam_pos;
 
     // Reject zero/uninitialized matrix (title screen / boot / movie).
     float vp_norm = 0.f;
@@ -1946,8 +2009,8 @@ void draw(const nxrt::gfx::HudCanvas& c) {
         s_vis_alpha = std::min(1.0f, s_vis_alpha + dt / 0.50f);  // 0.5s gentle re-entry afterwards
     }
 
-    Vec3 player{};
-    if (!read_player_pos(mb, cam_tgt, player)) return;
+    if (!state.has_player) return;
+    const Vec3 player = state.player;
 
     // 3. Check if player has an active Custom Pin (from F4 picker) on this map; otherwise read active quests (cat 0/1).
     std::vector<NavMarker> markers;
