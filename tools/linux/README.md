@@ -8,7 +8,7 @@ the retail game and the shader pipeline still need testing by someone with a dum
 
 ## Download
 
-The `linux-v*` [releases of this fork](https://github.com/salvo91able/xc2-ns2-recomp/releases) are ready packages with
+The `linux-v*` [releases of this fork](https://github.com/salvo91able/xc2-ns2-recomp-linux/releases) are ready packages with
 nothing to install: the launcher, the shader translator, the runtime already compiled, and a Python with the compiler
 (zig) in it. Extract one, run `./xc2-launcher`, choose your dump and press "Install / update". Only the game's own code
 is compiled on your computer, and the install downloads nothing. The package needs glibc 2.38 or newer and your

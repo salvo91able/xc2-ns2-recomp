@@ -10,7 +10,7 @@
 [![Platform: Linux x86-64](https://img.shields.io/badge/Platform-Linux%20x86--64-FCC624?style=flat-square)](#quick-start)
 [![Graphics: Vulkan 1.3](https://img.shields.io/badge/Graphics-Vulkan%201.3-AC162C?style=flat-square)](#requirements)
 
-**English** · [Italiano](#italiano) · [Releases](https://github.com/salvo91able/xc2-ns2-recomp/releases) · [Linux details](tools/linux/README.md) · [Upstream project (Windows)](https://github.com/weile10000/xc2-ns2-recomp)
+**English** · [Italiano](#italiano) · [Releases](https://github.com/salvo91able/xc2-ns2-recomp-linux/releases) · [Linux details](tools/linux/README.md) · [Upstream project (Windows)](https://github.com/weile10000/xc2-ns2-recomp)
 
 </div>
 
@@ -21,9 +21,9 @@ ARM64 modules are lifted to C++, compiled **on your own computer**, and linked w
 system services and replays NVN/NVN2 on Vulkan.
 
 > [!WARNING]
-> **Experimental.** The release package is tested automatically on a bare Arch Linux with made-up modules: it
-> installs, compiles and starts. Booting and playing the retail game, and translating its shaders, **have not been tried
-> yet**.
+> **Experimental.** The release package is tested automatically on a bare Arch Linux with made-up modules, and the
+> retail game has been installed and played on one Arch Linux PC. Expect a few visual glitches, and short stutters the
+> first time a new effect has to be compiled.
 
 > [!IMPORTANT]
 > **This repository contains no game code, game assets or cryptographic keys, and nothing here decrypts anything.**
@@ -32,7 +32,7 @@ system services and replays NVN/NVN2 on Vulkan.
 
 ## Quick start
 
-1. Download `xc2-ns2-linux-<version>-x86_64.tar.gz` from [Releases](https://github.com/salvo91able/xc2-ns2-recomp/releases)
+1. Download `xc2-ns2-linux-<version>-x86_64.tar.gz` from [Releases](https://github.com/salvo91able/xc2-ns2-recomp-linux/releases)
    (the `linux-v*` ones) and extract it.
 2. Run `./xc2-launcher`. On the **Install** tab, choose your own 3.0.1 `.nup` or dump folder and press
    **Install / update**.
@@ -116,7 +116,7 @@ Chronicles* and *Nintendo Switch* are trademarks of their owners.
 niente Wine, Proton o emulatore.
 
 1. Scarica `xc2-ns2-linux-<versione>-x86_64.tar.gz` dalle
-   [Release](https://github.com/salvo91able/xc2-ns2-recomp/releases) ed estrailo.
+   [Release](https://github.com/salvo91able/xc2-ns2-recomp-linux/releases) ed estrailo.
 2. Avvia `./xc2-launcher`, nella scheda **Installazione** scegli il tuo `.nup` 3.0.1 o la cartella del dump e premi
    **Installa / aggiorna**.
 3. Premi **Gioca**.
@@ -124,7 +124,8 @@ niente Wine, Proton o emulatore.
 **Non devi installare nulla**: compilatore, Python, librerie e traduttore degli shader sono nel pacchetto. Servono
 Linux x86-64 con glibc 2.38 o più recente, una GPU Vulkan 1.3 con il suo driver, 16 GB di RAM e circa 60 GB liberi.
 
-> **Sperimentale:** il pacchetto è provato in automatico su un Arch Linux spoglio con moduli finti. L'avvio del gioco
-> vero e la traduzione dei suoi shader **non sono ancora stati provati**.
+> **Sperimentale:** il pacchetto è provato in automatico su un Arch Linux spoglio con moduli finti, e il gioco vero è
+> stato installato e giocato su un PC con Arch Linux. Aspettati qualche difetto grafico e brevi scatti la prima volta
+> che va compilato un effetto nuovo.
 
 Il gioco non è incluso: serve la tua copia, ottenuta legalmente, e viene compilata solo sul tuo computer.
