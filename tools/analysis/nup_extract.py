@@ -24,11 +24,17 @@ only is what made an earlier pass report that the nup carried no exefs at all.
 or bit-rotted archive is caught before the game is blamed. zstandard is imported only where it is
 needed, so --list and --files work on a machine without it.
 """
+import os
+import sys
+
+# Run as a script, this folder is first on sys.path and its dis.py hides the standard library's, which argparse itself
+# ends up importing from Python 3.14 on.
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != HERE]
+
 import argparse
 import hashlib
-import os
 import struct
-import sys
 import time
 
 CHUNK = 8 << 20
