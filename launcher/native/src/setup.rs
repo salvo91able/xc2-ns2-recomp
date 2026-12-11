@@ -80,10 +80,8 @@ pub fn packages_line(packages: &[String]) -> String {
 pub enum Line<'a> {
     Progress(u32, u32),
     Step(&'a str),
-    /// bytes unpacked so far from the .nup, of one part of it ("exefs" or "romfs")
+    /// bytes unpacked so far from the .nup, of one part of it ("exefs", "romfs" or "dlc")
     Extract { part: &'a str, done: u64, total: u64 },
-    /// how many packages of the .nup the installation leaves in it
-    Packages(u32),
     /// the .nup has been unpacked and verified
     Extracted,
     Text,
@@ -103,9 +101,6 @@ pub fn parse(line: &str) -> Line<'_> {
         if let (Some(Ok(done)), Some(Ok(total))) = (bytes.next(), bytes.next()) {
             return Line::Extract { part, done, total };
         }
-    }
-    if let Some(Ok(n)) = line.strip_prefix("@packages ").map(|n| n.trim().parse()) {
-        return Line::Packages(n);
     }
     if line == "@extracted" {
         return Line::Extracted;
@@ -164,7 +159,6 @@ mod tests {
         assert_eq!(parse("==> lift main"), Line::Text);
         assert_eq!(parse("@extract romfs 5 20"), Line::Extract { part: "romfs", done: 5, total: 20 });
         assert_eq!(parse("@extract romfs x"), Line::Text);
-        assert_eq!(parse("@packages 7"), Line::Packages(7));
         assert_eq!(parse("@extracted"), Line::Extracted);
     }
 

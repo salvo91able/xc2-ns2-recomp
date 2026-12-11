@@ -100,8 +100,6 @@ struct SetupRun {
 struct AskDelete {
     nup: PathBuf,
     size: u64,
-    /// packages still only in the .nup
-    others: u32,
 }
 
 #[derive(Default)]
@@ -116,8 +114,6 @@ struct SetupView {
     nup: Option<PathBuf>,
     /// (part, bytes done, bytes in all) of the extraction
     extract: Option<(String, u64, u64)>,
-    /// packages of the .nup that the installation does not unpack
-    others: u32,
     /// (ok, message) of the last run
     result: Option<(bool, String)>,
     /// the command to type, when the packages could not be installed from here
@@ -291,15 +287,11 @@ impl App {
                     view.extract = Some((part.to_string(), done, total));
                     continue;
                 }
-                setup::Line::Packages(others) => {
-                    view.others = others;
-                    continue;
-                }
                 setup::Line::Extracted => {
                     if let Some(nup) = view.nup.clone() {
                         let kept = nup.to_string_lossy() == self.config.keep_nup;
                         if let (false, Ok(meta)) = (kept, std::fs::metadata(&nup)) {
-                            self.ask_delete = Some(AskDelete { nup, size: meta.len(), others: view.others });
+                            self.ask_delete = Some(AskDelete { nup, size: meta.len() });
                         }
                     }
                     continue;
@@ -381,21 +373,9 @@ impl App {
             let size = setup::size_text(ask.size, l.0);
             ui.label(format!(
                 "{} {size}.",
-                l.t("Il gioco è stato estratto e verificato. Vuoi eliminare il file .nup? Libereresti", "The game is unpacked and verified. Delete the .nup file? That frees")
+                l.t("Gioco e DLC sono stati estratti e verificati. Vuoi eliminare il file .nup? Libereresti", "The game and its add-ons are unpacked and verified. Delete the .nup file? That frees")
             ));
             ui.label(RichText::new(ask.nup.to_string_lossy()).weak().small());
-            if ask.others > 0 {
-                ui.add_space(6.0);
-                ui.colored_label(
-                    BAD,
-                    format!(
-                        "{} {}. {}",
-                        l.t("Attenzione: il file contiene altri pacchetti non estratti (DLC compresi):", "Warning: the file holds other packages that were not unpacked (DLC among them):"),
-                        ask.others,
-                        l.t("Se lo elimini li perdi.", "Deleting it loses them.")
-                    ),
-                );
-            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button(l.t("Tieni il file", "Keep the file")).clicked() {
@@ -680,9 +660,12 @@ impl App {
                     setup::size_text(*all, l.0),
                     *bytes * 100 / (*all).max(1)
                 );
-                // the exefs is a sliver of the step: the bar follows the romfs
-                if part == "romfs" && *all > 0 {
-                    fraction = (done as f32 + *bytes as f32 / *all as f32) / total as f32;
+                // the exefs is a sliver of the step: the bar follows the romfs, then the add-ons
+                let share = *bytes as f32 / (*all).max(1) as f32;
+                match part.as_str() {
+                    "romfs" => fraction = (done as f32 + 0.8 * share) / total as f32,
+                    "dlc" => fraction = (done as f32 + 0.8 + 0.2 * share) / total as f32,
+                    _ => {}
                 }
             }
             ui.add(egui::ProgressBar::new(fraction).text(text).animate(running));

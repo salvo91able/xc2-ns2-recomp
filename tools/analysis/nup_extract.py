@@ -34,6 +34,7 @@ sys.path[:] = [p for p in sys.path if os.path.abspath(p or '.') != HERE]
 
 import argparse
 import hashlib
+import json
 import struct
 import time
 
@@ -92,7 +93,8 @@ def start_dir(m, i, part):
     if part == 'root':
         return rec['root']
     if part == 'exefs':
-        return subdir(m, rec['root'], 'exefs')
+        d = subdir(m, rec['root'], 'exefs')
+        return d if d is not None or rec['ctl'] == 0xFFFFFFFF else rec['ctl']
     return subdir(m, rec['root'], 'romfs') if rec['romfs'] == 0xFFFFFFFF else rec['romfs']
 
 
@@ -112,6 +114,53 @@ def walk(m, d, prefix, out, only):
             codec = m["t"][fr + 0x40]
             digest = m["t"][fr + 0x20:fr + 0x40]
             out.append((p, size, off, codec, stored, digest))
+
+
+KIND_BASE, KIND_UPDATE, KIND_ADDON = 0, 1, 2
+# The Switch 2 Edition Upgrade Pack. Where a package holds it, its romfs is the game's, not add-on content.
+UPGRADE_PACK = '0100e95004039062'
+
+
+def files_of(m, i, part):
+    """The files of one part of a package, as walk() lists them; empty when it has no such part."""
+    d = start_dir(m, i, part)
+    out = []
+    if d is not None and d < m['dirs']:
+        walk(m, d, "", out, '')
+    return out
+
+
+def build_id(m, i):
+    """The build id in the header of the package's exefs/main ('' when it has none)."""
+    for p, size, off, codec, stored, _ in files_of(m, i, 'exefs'):
+        if p == 'main':
+            head = next(content(m['f'], off, codec, stored if codec == 1 else size), b'')[:0x60]
+            return head[0x40:0x60].hex().upper().rstrip('0') if head[:4] == b'NSO0' else ''
+    return ''
+
+
+def plan(m, want=''):
+    """Which packages make the installed game, chosen as the Windows launcher does (launcher/src-tauri/src/dump.rs):
+    the exefs of the supported build, else of the newest update, else of the base; its romfs, else the base's; every
+    add-on's romfs, under its title id."""
+    recs = [pkg_rec(m, i) for i in range(m['pkgs'])]
+    tid = ['%08x%08x' % (r['hi'], r['lo']) for r in recs]
+    games = [i for i, r in enumerate(recs) if r['kind'] in (KIND_BASE, KIND_UPDATE) and files_of(m, i, 'exefs')]
+    games.sort(key=lambda i: (recs[i]['kind'] != KIND_UPDATE, -recs[i]['ver'], i))
+    if not games:
+        sys.exit('no package of this .nup has an exefs')
+
+    def has_game_data(i):
+        return any(f[0] == 'bf2.ard' for f in files_of(m, i, 'romfs'))
+
+    supported = [i for i in games if want and build_id(m, i) and want.startswith(build_id(m, i)[:32])]
+    exefs = (supported or games)[0]
+    upgrade = [i for i, r in enumerate(recs) if tid[i] == UPGRADE_PACK and has_game_data(i)]
+    bases = [i for i in games if recs[i]['kind'] == KIND_BASE]
+    romfs = next((i for i in upgrade + [exefs] + bases if has_game_data(i)), exefs)
+    dlc = [[i, tid[i]] for i, r in enumerate(recs)
+           if r['kind'] == KIND_ADDON and tid[i] != UPGRADE_PACK and files_of(m, i, 'romfs')]
+    return {'exefs': exefs, 'romfs': romfs, 'dlc': dlc}
 
 
 class Extent:
@@ -208,6 +257,28 @@ def extract_file(f, dst, size, off, codec, stored, digest, wrote=lambda n: None)
     os.replace(part, dst)
 
 
+def unpack(f, records, progress, max_gb=0.0):
+    """Extract (folder, file record) pairs, skipping the files already there; returns the bytes done."""
+    done = 0
+    progress.add(0)
+    for folder, (p, size, off, codec, stored, digest) in records:
+        dst = os.path.join(folder, p.replace('/', os.sep))
+        if os.path.exists(dst) and os.path.getsize(dst) == size:
+            done += size
+            progress.add(size)
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        try:
+            extract_file(f, dst, size, off, codec, stored, digest, progress.add)
+        except Exception as e:
+            sys.exit("%s: %s" % (p, e))
+        done += size
+        if max_gb and done >= max_gb * 1e9:
+            print("  stop at %.2f GB (--max-gb)" % (done / 1e9))
+            break
+    return done
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--nup', required=True)
@@ -220,8 +291,23 @@ def main():
     ap.add_argument('--verify', action='store_true')
     ap.add_argument('--max-gb', type=float, default=0.0)
     ap.add_argument('--progress', action='store_true', help='report "@extract" lines while extracting')
+    ap.add_argument('--plan', action='store_true', help='print as JSON which packages make the installed game')
+    ap.add_argument('--build-id', default='', help='with --plan: the build of exefs/main the recomp supports')
+    ap.add_argument('--dlc', metavar='DIR', help='extract every add-on to DIR/<title id>/romfs')
     a = ap.parse_args()
     m = load(a.nup)
+    if a.plan:
+        print(json.dumps(plan(m, a.build_id)))
+        return 0
+    if a.dlc:
+        addons = plan(m)['dlc']
+        records = []
+        for i, tid in addons:
+            records += [(os.path.join(a.dlc, tid, 'romfs'), f) for f in files_of(m, i, 'romfs')]
+        total = sum(f[1] for _, f in records)
+        print("%d add-on(s): %d files, %.2f GB -> %s" % (len(addons), len(records), total / 1e9, a.dlc))
+        unpack(m['f'], records, Progress('dlc', total, a.progress))
+        return 0
     if a.list or (a.pkg < 0 and not a.verify and a.files is None):
         print("%-4s %-5s %-14s %-14s %8s %10s %10s" % ("pkg", "kind", "title id", "dirs", "files", "GB", "version"))
         for i in range(m['pkgs']):
@@ -277,29 +363,8 @@ def main():
     walk(m, d, "", out, a.only)
     total = sum(s for _, s, _, _, _, _ in out)
     print("pkg %d %s: %d files, %.2f GB -> %s" % (a.pkg, a.part, len(out), total / 1e9, a.out))
-    f = m['f']
-    done = 0
     t0 = time.time()
-    progress = Progress(a.part, total, a.progress)
-    if a.progress:
-        others = sum(1 for i in range(m['pkgs']) if i != a.pkg and pkg_rec(m, i)['root'] != 0xFFFFFFFF)
-        print("@packages %d" % others, flush=True)
-    progress.add(0)
-    for p, size, off, codec, stored, digest in out:
-        dst = os.path.join(a.out, p.replace('/', os.sep))
-        if os.path.exists(dst) and os.path.getsize(dst) == size:
-            done += size
-            progress.add(size)
-            continue
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        try:
-            extract_file(f, dst, size, off, codec, stored, digest, progress.add)
-        except Exception as e:
-            sys.exit("%s: %s" % (p, e))
-        done += size
-        if a.max_gb and done >= a.max_gb * 1e9:
-            print("  stop at %.2f GB (--max-gb)" % (done / 1e9))
-            break
+    done = unpack(m['f'], [(a.out, rec) for rec in out], Progress(a.part, total, a.progress), a.max_gb)
     print("done %.2f GB in %.1f s" % (done / 1e9, time.time() - t0))
     return 0
 

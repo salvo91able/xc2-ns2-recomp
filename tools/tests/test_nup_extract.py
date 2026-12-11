@@ -2,6 +2,7 @@
 """nup_extract.py on a made-up package: same bytes out, in blocks, and nothing half-written left behind."""
 import hashlib
 import importlib.util
+import json
 import struct
 import subprocess
 import sys
@@ -21,7 +22,12 @@ def load_tool():
 
 
 def make_nup(path, files):
-    """One package with romfs/<name> for every (name, plain, stored, codec)."""
+    """One base package with romfs/<name> for every (name, plain, stored, codec)."""
+    make_packages(path, [{"romfs": files}])
+
+
+def make_packages(path, packages):
+    """Each package: kind (0 base, 1 update, 2 add-on), tid, ver, and lists of files under exefs/ and romfs/."""
     pool = bytearray()
 
     def name_of(text):
@@ -29,11 +35,22 @@ def make_nup(path, files):
         pool.extend(text.encode())
         return at, len(text)
 
-    dirs = [(name_of(""), [1]), (name_of("romfs"), [2 + i for i in range(len(files))])]
-    dir_at = 0x30 + 0x40
+    dirs, files, roots = [], [], []   # dirs: [name, children]; a child is ("dir", i) or ("file", i)
+    for package in packages:
+        root = len(dirs)
+        dirs.append([name_of(""), []])
+        roots.append(root)
+        for part in ("exefs", "romfs"):
+            if part not in package:
+                continue
+            dirs[root][1].append(("dir", len(dirs)))
+            dirs.append([name_of(part), [("file", len(files) + i) for i in range(len(package[part]))]])
+            files += package[part]
+
+    children = [i if kind == "dir" else len(dirs) + i for _, kids in dirs for kind, i in kids]
+    dir_at = 0x30 + 0x40 * len(packages)
     file_at = dir_at + 0x18 * len(dirs)
     child_at = file_at + 0x50 * len(files)
-    children = [k for _, kids in dirs for k in kids]
     pool_at = child_at + 4 * len(children)
 
     data = bytearray()
@@ -48,8 +65,12 @@ def make_nup(path, files):
         data += stored
 
     toc = bytearray(pool_at)
-    struct.pack_into("<4sIQQQQ", toc, 0, b"TOC\x01", 1, len(dirs), len(files), pool_at, len(pool))
-    struct.pack_into("<IIIIII", toc, 0x30, 1, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+    struct.pack_into("<4sIQQQQ", toc, 0, b"TOC\x01", len(packages), len(dirs), len(files), pool_at, len(pool))
+    for i, (package, root) in enumerate(zip(packages, roots)):
+        tid = package.get("tid", 0x0100E95004038000)
+        struct.pack_into("<IIIIII", toc, 0x30 + 0x40 * i, tid & 0xFFFFFFFF, tid >> 32, root, 0xFFFFFFFF, 0xFFFFFFFF,
+                         package.get("ver", 0))
+        toc[0x30 + 0x40 * i + 0x18] = package.get("kind", 0)
     first = 0
     for i, ((name_off, name_len), kids) in enumerate(dirs):
         struct.pack_into("<IIII", toc, dir_at + 0x18 * i, name_off, name_len, first, len(kids))
@@ -62,6 +83,21 @@ def make_nup(path, files):
     head[0:4] = b"NUP\x01"
     struct.pack_into("<QQ", head, 0x08, 0x80 + len(data), len(toc))
     path.write_bytes(bytes(head) + bytes(data) + bytes(toc))
+
+
+def stored_file(name, content):
+    return (name, content, content, 0)
+
+
+def nso(build_id):
+    head = bytearray(0x100)
+    head[0:4] = b"NSO0"
+    head[0x40:0x40 + len(build_id) // 2] = bytes.fromhex(build_id)
+    return bytes(head)
+
+
+WANTED = "8BEF68ED1EEBC24BF7278040E63B83F6E417E2E2"
+DLC_ID, UPGRADE_ID = 0x0100E95004039001, 0x0100E95004039062
 
 
 class NupExtractTest(unittest.TestCase):
@@ -100,11 +136,38 @@ class NupExtractTest(unittest.TestCase):
         make_nup(self.nup, files)
         args = ("--pkg", "0", "--part", "romfs", "--out", str(self.out), "--progress")
         lines = [x for x in self.run_tool(*args).stdout.splitlines() if x.startswith("@")]
-        self.assertEqual(lines, ["@packages 0", "@extract romfs 0 1000", "@extract romfs 700 1000",
-                                 "@extract romfs 1000 1000"])
+        self.assertEqual(lines, ["@extract romfs 0 1000", "@extract romfs 700 1000", "@extract romfs 1000 1000"])
         # a second run finds everything there and still ends at 100 %
         self.assertEqual(self.run_tool(*args).stdout.splitlines()[-2], "@extract romfs 1000 1000")
         self.assertNotIn("@", self.run_tool(*args[:-1]).stdout)
+
+    def plan(self, packages):
+        make_packages(self.nup, packages)
+        done = self.run_tool("--plan", "--build-id", WANTED)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_plan_takes_the_add_ons(self):
+        base = {"exefs": [stored_file("main", nso(WANTED))], "romfs": [stored_file("bf2.ard", b"base")]}
+        dlc = {"kind": 2, "tid": DLC_ID, "romfs": [stored_file("torna.ard", b"torna")]}
+        self.assertEqual(self.plan([base, dlc]), {"exefs": 0, "romfs": 0, "dlc": [[1, "0100e95004039001"]]})
+        done = self.run_tool("--dlc", str(self.out), "--progress")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.out / "0100e95004039001" / "romfs" / "torna.ard").read_bytes(), b"torna")
+        self.assertIn("@extract dlc 5 5", done.stdout)
+
+    def test_plan_prefers_the_supported_update(self):
+        base = {"exefs": [stored_file("main", nso("11" * 20))], "romfs": [stored_file("bf2.ard", b"base")]}
+        good = {"kind": 1, "ver": 1, "exefs": [stored_file("main", nso(WANTED))]}
+        newer = {"kind": 1, "ver": 2, "exefs": [stored_file("main", nso("22" * 20))]}
+        self.assertEqual(self.plan([base, good, newer]), {"exefs": 1, "romfs": 0, "dlc": []})
+        # without the supported build anywhere, the newest update
+        self.assertEqual(self.plan([base, newer])["exefs"], 1)
+
+    def test_plan_takes_the_romfs_of_the_upgrade_pack(self):
+        base = {"exefs": [stored_file("main", nso(WANTED))], "romfs": [stored_file("bf2.ard", b"old")]}
+        upgrade = {"kind": 2, "tid": UPGRADE_ID, "romfs": [stored_file("bf2.ard", b"new")]}
+        self.assertEqual(self.plan([base, upgrade]), {"exefs": 0, "romfs": 1, "dlc": []})
 
     @unittest.skipUnless(HAS_ZSTD, "zstandard is not installed")
     def test_compressed_file_comes_out_in_blocks(self):

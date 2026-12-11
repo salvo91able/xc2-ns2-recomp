@@ -93,24 +93,38 @@ def check_requirements():
 
 def forward_extraction(line):
     """The extractor's progress lines go on to the launcher."""
-    if line.startswith(('@extract ', '@packages ')):
+    if line.startswith('@extract '):
         print(line, flush=True)
+
+
+def unpack_nup(r, nup, install):
+    """The game and its add-ons out of the .nup. Which of its packages they are is the extractor's --plan."""
+    extract = [sys.executable, REPO / 'tools' / 'analysis' / 'nup_extract.py', '--nup', nup]
+    planned = subprocess.run(extract + ['--plan', '--build-id', build_game.MAIN_BUILD_ID], capture_output=True,
+                             text=True)
+    if planned.returncode:
+        r.log('  ' + planned.stderr.strip()[-2000:])
+        return False
+    plan = json.loads(planned.stdout)
+    r.log('  .nup: exefs of package %d, romfs of package %d, %d add-on(s)'
+          % (plan['exefs'], plan['romfs'], len(plan['dlc'])))
+    jobs = [['--pkg', str(plan[part]), '--part', part, '--out', install / part] for part in ('exefs', 'romfs')]
+    if plan['dlc']:
+        jobs.append(['--dlc', install / 'game' / 'dlc-301'])   # where the launcher points the runtime
+    return all(r.run(extract + job + ['--progress'], on_line=forward_extraction) == 0 for job in jobs)
 
 
 def ingest(r, args, install):
     started = r.step('ingest')
     exefs, romfs = install / 'exefs', install / 'romfs'
     if args.nup:
-        extract = REPO / 'tools' / 'analysis' / 'nup_extract.py'
-        for part, out, marker in (('exefs', exefs, exefs / 'main'), ('romfs', romfs, romfs / 'bf2.ard')):
-            # With the .nup there, always run: the extractor skips what is complete, so an interrupted setup resumes.
-            if marker.is_file() and not args.nup.is_file():
-                continue
-            command = [sys.executable, extract, '--nup', args.nup, '--pkg', '0', '--part', part, '--out', out, '--progress']
-            if r.run(command, on_line=forward_extraction):
-                return r.end_step('ingest', started, False, f'the {part} could not be unpacked')
+        # With the .nup there, always run: the extractor skips what is complete, so an interrupted setup resumes.
         if args.nup.is_file():
+            if not unpack_nup(r, args.nup, install):
+                return r.end_step('ingest', started, False, 'the .nup could not be unpacked')
             print('@extracted', flush=True)   # the launcher then asks whether to keep the .nup
+        elif not ((exefs / 'main').is_file() and (romfs / 'bf2.ard').is_file()):
+            return r.end_step('ingest', started, False, f'there is no {args.nup}')
     elif args.dump:
         dump = args.dump
         found = dump if (dump / 'main').is_file() else dump / 'exefs'
