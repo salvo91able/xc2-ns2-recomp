@@ -168,7 +168,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/fefw-recomp/build/runtime-gfx/_deps
-          key: fetchcontent-runtime-gfx-v1
+          # CMake writes absolute paths into this tree, and the checkout path carries the repository name: a tree
+          # cached under another name fails to configure, so the name is part of the key.
+          key: fetchcontent-runtime-gfx-v2-${{ github.repository }}
 
       - name: Install the vcpkg ports
         if: steps.changes.outputs.run == 'true'
