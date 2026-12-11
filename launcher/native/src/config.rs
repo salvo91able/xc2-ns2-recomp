@@ -36,6 +36,16 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
 }
 
 /// Same default as tools/linux/build_game.py.
+/// The graphics drivers keep 1 GB of compiled shaders on disk by default, shared by everything on the system; what falls out of
+/// it is compiled again in the middle of play. The setup and the game inherit these; the player's own values stay.
+pub fn bigger_driver_cache() {
+    for (name, value) in [("MESA_SHADER_CACHE_MAX_SIZE", "10G"), ("__GL_SHADER_DISK_CACHE_SIZE", "10737418240")] {
+        if std::env::var_os(name).is_none() {
+            std::env::set_var(name, value);
+        }
+    }
+}
+
 pub fn default_install() -> PathBuf {
     xdg("XDG_DATA_HOME", ".local/share").join("xc2recomp")
 }

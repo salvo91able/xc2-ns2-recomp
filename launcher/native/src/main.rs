@@ -58,6 +58,7 @@ fn main() -> eframe::Result {
         }
         _ => {}
     }
+    config::bigger_driver_cache();   // before any thread starts
     proc::watch_signals();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
